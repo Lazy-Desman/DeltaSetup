@@ -14,7 +14,7 @@ public enum InstallItem { None, Patcher, Lang, Scripts, Borders, Override, Backu
 public readonly record struct InstallProgress(
     InstallStep Step, InstallItem Item, double? Fraction = null, int Index = 0, int Count = 0);
 
-public enum InstallFailure { None, Download, Extract, Files, Restore, PatcherMissing, PatcherStart, PatcherExit, ApktoolMissing, JavaMissing, NoPartsSelected, RestoreCancelled }
+public enum InstallFailure { None, Download, Extract, Files, Restore, PatcherMissing, PatcherStart, PatcherExit, ApktoolMissing, JavaMissing, NoPartsSelected, RestoreCancelled, AssetMissing }
 
 public sealed record InstallResult(
     InstallFailure Failure, string? Detail = null, int ExitCode = 0, string? LogPath = null) {
@@ -40,6 +40,14 @@ public sealed record InstallSources(DownloadSource Lang, DownloadSource Scripts,
 public interface IInstallEnvironment {
     // The folder next to the installer, where offline files (lang.7z, scripts.zip, ...) may lie.
     string OfflineFolder { get; }
+
+    // Names of the archives compiled into the installer ("lang.7z", ...), and how to read one.
+    IReadOnlyList<string> BundledFiles => [];
+    Stream OpenBundled(string fileName) => throw new FileNotFoundException(null, fileName);
+
+    // "The download failed, but the installer includes a copy. Use that instead?"
+    // fileName is empty for override files.
+    Task<bool> UseBundledAsync(OfflineKind kind, string fileName) => Task.FromResult(false);
 
     // "A file next to the installer was found. Use it instead of downloading?"
     Task<bool> UseOfflineAsync(OfflineKind kind, string fileName);

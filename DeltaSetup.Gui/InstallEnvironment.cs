@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -13,6 +14,24 @@ namespace DeltaSetup.Gui;
 
 public sealed class InstallEnvironment(Window owner) : IInstallEnvironment {
 	public string OfflineFolder { get; } = FindOfflineFolder();
+
+	// Put there by Bundle.targets when the developer enables an asset.
+	private const string BundledPrefix = "DeltaSetup.Bundled.";
+
+	public IReadOnlyList<string> BundledFiles { get; } = [
+		.. typeof(InstallEnvironment).Assembly
+			.GetManifestResourceNames()
+			.Where(name => name.StartsWith(BundledPrefix, StringComparison.Ordinal))
+			.Select(name => name[BundledPrefix.Length..])
+	];
+
+	public Stream OpenBundled(string fileName) =>
+		typeof(InstallEnvironment).Assembly.GetManifestResourceStream(BundledPrefix + fileName)
+		?? throw new FileNotFoundException(null, fileName);
+
+	public Task<bool> UseBundledAsync(OfflineKind kind, string fileName) {
+		return Dispatcher.UIThread.InvokeAsync(() => MessageDialog.AskAsync(owner, Strings.BundledQuestion(kind, fileName)));
+	}
 
 	public Task<bool> UseOfflineAsync(OfflineKind kind, string fileName) {
 		return Dispatcher.UIThread.InvokeAsync(() => MessageDialog.AskAsync(owner, Strings.OfflineQuestion(kind, fileName)));

@@ -7,6 +7,11 @@ public sealed class DownloadException(string fileName, Exception? inner)
     public string FileName { get; } = fileName;
 }
 
+public sealed class MissingAssetException(string fileName)
+    : Exception($"{fileName} is not bundled, not next to the installer and has no URL.") {
+    public string FileName { get; } = fileName;
+}
+
 public sealed class IncompleteDownloadException() : IOException("The download ended early.");
 
 public static class Downloader {
@@ -28,7 +33,7 @@ public static class Downloader {
         var partPath = finalPath + ".part";
         Exception? lastError = null;
 
-        foreach (var url in new[] { source.Url, source.MirrorUrl }) {
+        foreach (var url in new[] { source.Url, source.MirrorUrl }.OfType<string>()) {
             try {
                 await DownloadOnceAsync(url, partPath, progress, ct);
                 File.Move(partPath, finalPath, overwrite: true);

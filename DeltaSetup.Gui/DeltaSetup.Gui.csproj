@@ -22,8 +22,20 @@
     <Product>DeltaSetup</Product>
     <AssemblyTitle>DeltaSetup</AssemblyTitle>
     <CompanyName>LazyDesman</CompanyName>
-    <Copyright>Copyright © 2027 LazyDesman and contributors</Copyright>
+    <Copyright>2027</Copyright>
   </PropertyGroup>
+
+  <!-- Assets to compile into the installer. Set one to true and put the archive (lang.7z,
+       scripts.zip, ...) into BundleDir. The build fails if an enabled asset isn't there. -->
+  <PropertyGroup>
+    <EmbedLang>false</EmbedLang>
+    <EmbedScripts>false</EmbedScripts>
+    <EmbedBorders>false</EmbedBorders>
+    <!-- override_windows.7z, or override_mac_0.7z, override_mac_1.7z, ... (the game's platform) -->
+    <EmbedOverrides>false</EmbedOverrides>
+    <BundleDir>$(MSBuildThisFileDirectory)../bundle</BundleDir>
+  </PropertyGroup>
+  <Import Project="Bundle.targets" />
 
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.1" />

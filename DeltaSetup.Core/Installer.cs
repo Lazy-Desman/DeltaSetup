@@ -130,6 +130,8 @@ public sealed class Installer(IInstallEnvironment environment, InstallSources? s
 
             var log = PatcherLog.Read(logPath);
             return new InstallResult(InstallFailure.PatcherExit, log?.FirstLine, result.ExitCode, log?.Path);
+        } catch (MissingAssetException ex) {
+            return InstallResult.Failed(InstallFailure.AssetMissing, environment.OfflineFolder) with { FileName = ex.FileName };
         } catch (DownloadException ex) {
             return InstallResult.Failed(InstallFailure.Download, ex.InnerException?.Message) with {
                 FileName = ex.FileName,
@@ -161,11 +163,12 @@ public sealed class Installer(IInstallEnvironment environment, InstallSources? s
             : GameFiles.FindBackups(GameLayout.ResolveGameFolder(state.GamePath));
     }
 
-    // Offline file next to the installer (if the user accepts it), otherwise a download.
+    // Offline file next to the installer (if the user accepts it), then a download. The bundled copy is for
+    // sources without URLs, and for failed downloads if the user accepts it.
     private async Task<string> AcquireAsync(OfflineKind kind, InstallItem item, DownloadSource source,
                                             Workspace workspace, IProgress<InstallProgress>? progress,
                                             CancellationToken ct) {
-        var offline = ArchiveFormats.FindFile(environment.OfflineFolder, Path.GetFileNameWithoutExtension(source.FileName));
+        var offline = ArchiveFormats.FindFile(environment.OfflineFolder, source.FileName);
 
         if (offline != null && await environment.UseOfflineAsync(kind, Path.GetFileName(offline))) {
             var copy = Path.Combine(workspace.Downloads, Path.GetFileName(offline));
@@ -173,7 +176,36 @@ public sealed class Installer(IInstallEnvironment environment, InstallSources? s
             return copy;
         }
 
-        return await DownloadAsync(source, item, 0, 0, workspace, progress, ct);
+        var bundled = ArchiveFormats.FindName(environment.BundledFiles, source.FileName);
+
+        if (!source.CanDownload) {
+            return bundled != null
+                ? await UnpackBundledAsync(bundled, item, workspace, progress, ct)
+                : throw new MissingAssetException(source.FileName);
+        }
+
+        try {
+            return await DownloadAsync(source, item, 0, 0, workspace, progress, ct);
+        } catch (DownloadException) when (bundled != null) {
+            if (!await environment.UseBundledAsync(kind, source.FileName)) {
+                throw;
+            }
+
+            return await UnpackBundledAsync(bundled, item, workspace, progress, ct);
+        }
+    }
+
+    // Copies a bundled archive out of the installer, so it can be extracted like any other.
+    private async Task<string> UnpackBundledAsync(string fileName, InstallItem item, Workspace workspace,
+                                                  IProgress<InstallProgress>? progress, CancellationToken ct,
+                                                  int index = 0, int count = 0) {
+        progress?.Report(new InstallProgress(InstallStep.Extracting, item, null, index, count));
+        var path = Path.Combine(workspace.Downloads, fileName);
+
+        await using var source = environment.OpenBundled(fileName);
+        await using var target = File.Create(path);
+        await source.CopyToAsync(target, ct);
+        return path;
     }
 
     private static Task<string> DownloadAsync(DownloadSource source, InstallItem item, int index, int count,
@@ -187,12 +219,13 @@ public sealed class Installer(IInstallEnvironment environment, InstallSources? s
         return Downloader.DownloadAsync(source, workspace.Downloads, adapter, ct);
     }
 
-    // Offline override archives replace the platform's own downloads when the user accepts them.
+    // Accepted offline override archives come first, then the platform's own downloads. Bundled ones are for
+    // platforms without URLs, and for failed downloads if the user accepts them.
     private async Task<List<string>> AcquireOverridesAsync(PlatformInfo platform, Workspace workspace,
                                                            IProgress<InstallProgress>? progress,
                                                            CancellationToken ct) {
         var result = new List<string>();
-        var offline = FindOfflineOverrides(environment.OfflineFolder);
+        var offline = FindOfflineOverrides(environment.OfflineFolder, platform.OverrideName);
 
         if (offline.Count > 0 && await environment.UseOfflineAsync(OfflineKind.Overrides, "")) {
             foreach (var (index, path) in offline) {
@@ -204,29 +237,51 @@ public sealed class Installer(IInstallEnvironment environment, InstallSources? s
             return result;
         }
 
-        for (var i = 0; i < platform.OverrideUrls.Count; i++) {
-            var source = Sources.Override(i, platform.OverrideUrls[i]);
-            result.Add(await DownloadAsync(source, InstallItem.Override, i + 1, platform.OverrideUrls.Count,
-                                           workspace, progress, ct));
+        var bundled = FindOverrides(environment.BundledFiles, platform.OverrideName);
+
+        try {
+            for (var i = 0; i < platform.OverrideUrls.Count; i++) {
+                var source = Sources.Override(i, platform.OverrideUrls[i]);
+                result.Add(await DownloadAsync(source, InstallItem.Override, i + 1, platform.OverrideUrls.Count,
+                                               workspace, progress, ct));
+            }
+
+            if (platform.OverrideUrls.Count > 0) {
+                return result;
+            }
+        } catch (DownloadException) when (bundled.Count > 0) {
+            if (!await environment.UseBundledAsync(OfflineKind.Overrides, "")) {
+                throw;
+            }
+
+            result.Clear();   // the bundled set replaces all downloads, not just the failed one
+        }
+
+        foreach (var (_, name) in bundled) {
+            result.Add(await UnpackBundledAsync(name, InstallItem.Override, workspace, progress, ct,
+                                                result.Count + 1, bundled.Count));
         }
 
         return result;
     }
 
-    // override_<n>.<archive> files next to the installer, in numeric order. If one number has several
-    // formats the best-ranked wins. A lone override.<archive> counts as number 0.
-    internal static IReadOnlyList<(int Index, string Path)> FindOfflineOverrides(string folder) {
-        if (!Directory.Exists(folder)) {
-            return [];
-        }
+    internal static IReadOnlyList<(int Index, string Path)> FindOfflineOverrides(string folder, string platform) {
+        return Directory.Exists(folder) ? FindOverrides(Directory.EnumerateFiles(folder, "override_*"), platform) : [];
+    }
 
+    // override_<platform>_<n>.<archive> entries, in numeric order. If one number has several formats the
+    // best-ranked wins. A lone override_<platform>.<archive> counts as number 0.
+    private static IReadOnlyList<(int Index, string Path)> FindOverrides(IEnumerable<string> paths, string platform) {
+        var prefix = "override_" + platform;
+        var all = paths.ToList();
         var best = new SortedDictionary<int, (int Rank, string Path)>();
 
-        foreach (var path in Directory.EnumerateFiles(folder, "override_*")) {
+        foreach (var path in all) {
             var name = Path.GetFileName(path);
             var extension = ArchiveFormats.GetExtension(name);
 
-            if (extension == null || !int.TryParse(name["override_".Length..^extension.Length], out var index) || index < 0) {
+            if (extension == null || !name.StartsWith(prefix + "_", StringComparison.OrdinalIgnoreCase)
+                || !int.TryParse(name[(prefix.Length + 1)..^extension.Length], out var index) || index < 0) {
                 continue;
             }
 
@@ -241,7 +296,7 @@ public sealed class Installer(IInstallEnvironment environment, InstallSources? s
             return best.Select(pair => (pair.Key, pair.Value.Path)).ToList();
         }
 
-        var single = ArchiveFormats.FindFile(folder, "override");
+        var single = ArchiveFormats.FindName(all, prefix);
         return single == null ? [] : [(0, single)];
     }
 

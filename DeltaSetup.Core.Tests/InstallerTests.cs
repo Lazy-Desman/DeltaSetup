@@ -9,6 +9,13 @@ internal sealed class FakeEnvironment(string offlineFolder, string patcherPath) 
 
     public string OfflineFolder => offlineFolder;
     
+    public Dictionary<string, string> Bundled { get; } = [];   // name -> file to read
+    public IReadOnlyList<string> BundledFiles => [.. Bundled.Keys];
+    public Stream OpenBundled(string fileName) => File.OpenRead(Bundled[fileName]);
+
+    public bool UseBundledAnswer { get; set; }
+    public Task<bool> UseBundledAsync(OfflineKind kind, string fileName) => Task.FromResult(UseBundledAnswer);
+
     public RestoreChoice RestoreAnswer { get; set; } = RestoreChoice.Restore;
     public List<string[]> RestoreOffered { get; } = [];
 
@@ -174,12 +181,22 @@ public sealed class InstallerTests : IDisposable {
     }
 
     [Fact]
+    public void FindFile_PrefersTheExactName_AndHandlesTwoPartExtensions() {
+        OfflineFile("lang.7z", ("a.txt", ""));
+        File.WriteAllText(Path.Combine(_offline, "lang.tar.gz"), "");
+
+        Assert.Equal("lang.tar.gz", Path.GetFileName(ArchiveFormats.FindFile(_offline, "lang.tar.gz")));
+        Assert.Equal("lang.7z", Path.GetFileName(ArchiveFormats.FindFile(_offline, "lang.zip")));
+    }
+
+    [Fact]
     public void OfflineOverrides_AreSortedNumerically_AndBadNamesIgnored() {
-        foreach (var name in new[] { "override_10.7z", "override_2.7z", "override_x.7z", "override_-1.7z" }) {
+        foreach (var name in new[] { "override_windows_10.7z", "override_windows_2.7z", "override_windows_x.7z",
+                                     "override_windows_-1.7z", "override_mac_1.7z", "override_3.7z" }) {
             File.WriteAllText(Path.Combine(_offline, name), "");
         }
 
-        var found = Installer.FindOfflineOverrides(_offline);
+        var found = Installer.FindOfflineOverrides(_offline, "windows");
 
         Assert.Equal([2, 10], found.Select(entry => entry.Index));
     }
@@ -204,10 +221,10 @@ public sealed class InstallerTests : IDisposable {
             .RunAsync(NewStateWithoutLang(), null, null, CancellationToken.None);
 
         Assert.True(result.Succeeded);
-        Assert.Equal("original", File.ReadAllText(Path.Combine(_game, "data.win")));
-        Assert.Equal("original1", File.ReadAllText(Path.Combine(_game, "chapter1_windows", "data.win")));
-        Assert.Equal("original", File.ReadAllText(Path.Combine(_game, "data.win.bak")));
-        Assert.Equal("original1", File.ReadAllText(Path.Combine(_game, "chapter1_windows", "data.win.bak")));
+        Assert.Equal("original", await File.ReadAllTextAsync(Path.Combine(_game, "data.win")));
+        Assert.Equal("original1", await File.ReadAllTextAsync(Path.Combine(_game, "chapter1_windows", "data.win")));
+        Assert.Equal("original", await File.ReadAllTextAsync(Path.Combine(_game, "data.win.bak")));
+        Assert.Equal("original1", await File.ReadAllTextAsync(Path.Combine(_game, "chapter1_windows", "data.win.bak")));
         Assert.Single(env.RestoreOffered);
         Assert.Equal(2, env.RestoreOffered[0].Length);
     }
@@ -222,8 +239,34 @@ public sealed class InstallerTests : IDisposable {
             .RunAsync(NewStateWithoutLang(), null, null, CancellationToken.None);
 
         Assert.True(result.Succeeded);
-        Assert.Equal("patched", File.ReadAllText(Path.Combine(_game, "data.win")));
+        Assert.Equal("patched", await File.ReadAllTextAsync(Path.Combine(_game, "data.win")));
         Assert.Equal("original", await File.ReadAllTextAsync(Path.Combine(_game, "data.win.bak")));
+    }
+
+    [Fact]
+    public async Task ASourceWithoutUrls_AndNoFile_IsReportedAsMissing() {
+        var none = new DownloadSource("scripts.7z", null, null);
+        var env = new FakeEnvironment(_offline, MakeFakePatcher(0));
+
+        var result = await new Installer(env, new InstallSources(none, none, none))
+            .RunAsync(NewStateWithoutLang(), null, null, CancellationToken.None);
+
+        Assert.Equal(InstallFailure.AssetMissing, result.Failure);
+        Assert.Equal("scripts.7z", result.FileName);
+    }
+
+    [Theory]
+    [InlineData(true, InstallFailure.None)]
+    [InlineData(false, InstallFailure.Download)]
+    public async Task AFailedDownload_OffersTheBundledCopy(bool accept, InstallFailure expected) {
+        OfflineFile("bundled.7z", ("one.csx", "//"));
+        var env = new FakeEnvironment(_offline, MakeFakePatcher(0)) { UseBundledAnswer = accept };
+        env.Bundled["scripts.7z"] = Path.Combine(_offline, "bundled.7z");
+
+        var result = await new Installer(env, Unreachable())
+            .RunAsync(NewStateWithoutLang(), null, null, CancellationToken.None);
+
+        Assert.Equal(expected, result.Failure);
     }
 
     [Fact]
@@ -250,7 +293,7 @@ public sealed class InstallerTests : IDisposable {
             .RunAsync(NewStateWithoutLang(), null, null, CancellationToken.None);
 
         Assert.Equal(InstallFailure.Download, result.Failure);
-        Assert.Equal("patched", File.ReadAllText(Path.Combine(_game, "data.win")));
+        Assert.Equal("patched", await File.ReadAllTextAsync(Path.Combine(_game, "data.win")));
         Assert.True(File.Exists(Path.Combine(_game, "data.win.bak")));
     }
 

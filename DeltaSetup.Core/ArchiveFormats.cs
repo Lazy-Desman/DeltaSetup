@@ -32,14 +32,35 @@ public static class ArchiveFormats {
 		return extension != null && TarExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase);
 	}
 
-	// <folder>/<baseName> plus the best-ranked extension that exists, or null.
-	public static string? FindFile(string folder, string baseName) {
+	// "lang.tar.gz" -> "lang"
+	private static string BaseName(string fileName) {
+		var extension = GetExtension(fileName);
+		return extension == null ? Path.GetFileNameWithoutExtension(fileName) : fileName[..^extension.Length];
+	}
+
+	// The names that can stand in for fileName, best first: fileName itself, then the same base name
+	// with the other archive extensions by rank.
+	private static IEnumerable<string> Candidates(string fileName) {
+		var alternatives = Extensions.Select(extension => BaseName(fileName) + extension);
+		return GetExtension(fileName) == null ? alternatives : alternatives.Prepend(fileName);
+	}
+
+	// The path or name that best matches fileName, or null.
+	public static string? FindName(IEnumerable<string> names, string fileName) {
+		return Candidates(fileName)
+			.Select(candidate => names.FirstOrDefault(name =>
+				Path.GetFileName(name).Equals(candidate, StringComparison.OrdinalIgnoreCase)))
+			.FirstOrDefault(name => name != null);
+	}
+
+	// The file in folder that best matches fileName, or null.
+	public static string? FindFile(string folder, string fileName) {
 		if (!Directory.Exists(folder)) {
 			return null;
 		}
 
-		return Extensions
-			.Select(extension => Path.Combine(folder, baseName + extension))
+		return Candidates(fileName)
+			.Select(candidate => Path.Combine(folder, candidate))
 			.FirstOrDefault(File.Exists);
 	}
 }

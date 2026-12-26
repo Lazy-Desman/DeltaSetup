@@ -8,6 +8,10 @@ public sealed record PlatformInfo(
 	GamePlatform Source,                // what a valid game folder looks like
 	IReadOnlyList<string> OverrideUrls  // .7z files merged into the scripts folder
 ) {
+	// The platform part of override file names: override_<name>.7z, override_<name>_0.7z, ...
+	// The game folder suffix unless set.
+	public string OverrideName { get; init; } = Kind.Suffix.TrimStart('_');
+
 	// Android builds need apktool.jar (and Java) next to the patcher.
 	public bool NeedsApktool => Kind == GamePlatform.Droid;
 }
@@ -29,7 +33,7 @@ public static class Platforms {
 		[
 			"https://github.com/roberd82/DeltranslatePatch-Optional/releases/download/latest/deltaquick.7z"
 		]
-	);
+	) { OverrideName = "android" };
 
 	public static readonly PlatformInfo Mac = new(
 		GamePlatform.Mac,

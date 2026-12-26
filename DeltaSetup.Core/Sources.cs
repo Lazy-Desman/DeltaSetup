@@ -1,6 +1,10 @@
 namespace DeltaSetup.Core;
 
-public sealed record DownloadSource(string FileName, string Url, string MirrorUrl);
+// With both URLs null there is nothing to download: the file has to be bundled into the
+// installer or lie next to it.
+public sealed record DownloadSource(string FileName, string? Url, string? MirrorUrl) {
+    public bool CanDownload => Url != null || MirrorUrl != null;
+}
 
 public static class Sources {
 	public static readonly DownloadSource Lang = new(

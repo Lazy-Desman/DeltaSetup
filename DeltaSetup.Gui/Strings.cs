@@ -178,10 +178,16 @@ public static class Strings
     }
 
     // Questions about files next to the installer
+    public static string BundledQuestion(OfflineKind kind, string fileName) {
+        var failed = kind == OfflineKind.Overrides ? "the override file(s)" : fileName;
+        return $"Failed to download {failed}. This installer includes its own copy, which may be out of date.\n\n" +
+               "Use the included copy? Choose No to stop the installation.";
+    }
+
     public static string OfflineQuestion(OfflineKind kind, string fileName) {
         return kind == OfflineKind.Overrides
-            ? "Override file(s) found next to installer. Use them instead of downloading?"
-            : $"{fileName} file found next to installer. Use it instead of downloading it?";
+            ? "Override file(s) found next to installer. Use them instead of the default ones?"
+            : $"{fileName} file found next to installer. Use it instead of the default one?";
     }
     #endregion
 
@@ -211,6 +217,9 @@ public static class Strings
     public const string PatcherNotIncluded = "This build of the installer does not contain the patcher.";
     public const string OpenLogButton = "Open log";
     public static string OpenLogFailed(string path) => $"The log could not be opened. It is here: \"{path}\"";
+    public static string AssetMissing(string fileName, string folder) =>
+        $"This installer doesn't include {fileName} and can't download it.\nPlace it in \"{folder}\", " +
+        "try again and choose to use it when asked.";
     public const string ApktoolMissing =
         "Installing for Android requires the file apktool.jar, which is not included with the installer.\n\n" +
         "Download the latest apktool .jar from https://github.com/iBotPeaches/Apktool/releases, rename it to " +
@@ -225,6 +234,7 @@ public static class Strings
             InstallFailure.Files => FilesLocked + "\n" + ReadOnlyHint + "\n\n" +
                                     (result.FileName == null ? "" : ExtractFailedFile(result.FileName) + "\n") + result.Detail,
             InstallFailure.NoPartsSelected => NoPartsSelected,
+            InstallFailure.AssetMissing => AssetMissing(result.FileName ?? "", result.Detail ?? ""),
             InstallFailure.PatcherMissing or InstallFailure.PatcherStart => PatcherStartFailed + "\n" + result.Detail,
             InstallFailure.ApktoolMissing => ApktoolMissing + "\n" + result.Detail,
             InstallFailure.Restore => RestoreFailed + result.Detail,
