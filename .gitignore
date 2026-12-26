@@ -462,3 +462,4 @@ Output/
 /DeltaPatcherCLI/DeltaPatcher/linux_x64
 
 apktool*.jar
+/bundled/

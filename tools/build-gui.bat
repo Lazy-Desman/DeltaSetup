@@ -30,6 +30,19 @@ rem 3. The GUI, with the patcher embedded
 dotnet publish DeltaSetup.Gui\DeltaSetup.Gui.csproj -c Release -r %RID% --self-contained -p:PatcherPackage="%CD%\%OUT%\patcher.br" -p:PublishTrimmed=true -p:DebuggerSupport=false -p:EventSourceSupport=false -p:MetadataUpdaterSupport=false %SINGLE% -o "%OUT%\gui"
 if errorlevel 1 goto :failed
 
+rem 4. macOS needs a signed .app, so package right away
+if /i not "%RID:~0,4%"=="osx-" goto :built
+setlocal
+set "NOPAUSE=1"
+call tools\package.bat %RID%
+if errorlevel 1 (
+    endlocal
+    goto :failed
+)
+endlocal
+
+:built
+
 popd
 if not defined NOPAUSE if not defined CI pause
 exit /b 0

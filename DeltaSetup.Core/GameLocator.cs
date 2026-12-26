@@ -6,7 +6,6 @@ namespace DeltaSetup.Core;
 
 public static class GameLocator
 {
-    public const string SteamAppId = "1671210";
 
     // Full search: Steam first, then fixed locations. Only installs that are valid for the
     // selected platform count. Returns null if nothing is found.
@@ -22,7 +21,7 @@ public static class GameLocator
 
         foreach (var root in steamRoots)
         {
-            var libraries = SteamLibraryReader.Read(root, SteamAppId);
+            var libraries = SteamLibraryReader.Read(root, GameLayout.SteamAppId);
 
             foreach (var library in libraries.All)
             {
@@ -51,7 +50,7 @@ public static class GameLocator
     public static string? FindInLibrary(string library, PlatformInfo platform)
     {
         var steamapps = Path.Combine(library, "steamapps");
-        var manifest = Path.Combine(steamapps, "appmanifest_" + SteamAppId + ".acf");
+        var manifest = Path.Combine(steamapps, "appmanifest_" + GameLayout.SteamAppId + ".acf");
 
         var appId = "";
         var installDir = "";
@@ -73,7 +72,7 @@ public static class GameLocator
             }
         }
 
-        if (appId == SteamAppId && installDir.Length > 0)
+        if (appId == GameLayout.SteamAppId && installDir.Length > 0)
         {
             var candidate = Path.Combine(steamapps, "common", installDir);
             if (GameValidator.IsValidGameFolder(platform, candidate))

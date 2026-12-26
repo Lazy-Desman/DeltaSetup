@@ -28,8 +28,12 @@ if errorlevel 1 goto :failed
 goto :done
 
 :macos
-echo macOS apps are packaged by tools/package.sh %RID%, on macOS or on Linux with rcodesign.
-goto :failed
+set "VERSION="
+for /f "usebackq delims=" %%V in (`dotnet msbuild DeltaSetup.Gui\DeltaSetup.Gui.csproj -getProperty:Version`) do set "VERSION=%%V"
+if not defined VERSION goto :failed
+dotnet run tools\PackMac.cs -- "%OUT%\gui" "%VERSION%" "%DIST%\DeltaSetup-%RID%.tar.gz"
+if errorlevel 1 goto :failed
+goto :done
 
 :done
 popd

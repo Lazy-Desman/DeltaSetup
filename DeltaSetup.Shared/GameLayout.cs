@@ -2,9 +2,10 @@ namespace DeltaSetup.Shared;
 
 // This class describes what a game folder looks like, and how to find things in one.
 public static class GameLayout {
-    public const string GameName = "DELTARUNE";
-    public const string LangFolderName = "lang";     // the translation's language files
-    public const string VideoFolderName = "vid";     // in chapter folders
+    public const string GameName = "DELTARUNE";     // change to "Undertale" (exact casing) to change support to Undertale
+    public const string SteamAppId = "1671210";     // for Undertale: 391540
+    public const string LangFolderName = "lang";    // the translation's language files
+    public const string VideoFolderName = "vid";    // in chapter folders
     public const string ChapterFolderPattern = "chapter?_*";
     public static string ExecutableName => GameName.ToUpperInvariant() + ".exe";
 

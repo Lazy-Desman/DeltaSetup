@@ -29,7 +29,7 @@
         public const string ApplyPatch3 	    = "Patch script:";
         public const string ApplyPatch4 	    = "Game file not found:";
         public const string ApplyPatch5 	    = "Patch script not found:";
-        public const string ApplyPatch6 	    = "- Reading data.win...";
+        public const string ApplyPatch6 	    = "- Reading data file...";
         public const string ApplyPatch7 	    = "- Using the script...";
         public const string ApplyPatch8 	    = "- Saving changes...";
         public const string ApplyPatch9 	    = "successfully patched!";
