@@ -35,6 +35,18 @@ public static class Strings
     public const string WelcomeTxtMissing = "The welcome text could not be loaded (Assets/welcome.txt).";
     #endregion
     
+    #region about
+    public const string AboutButton = "About";
+    public const string AboutTitle = $"About {AppName}";
+    public static string AboutVersion(string? version) => $"Version {version}";
+    public const string AboutLicense =
+        "This program is free software under the GNU General Public License version 3. It comes with no warranty.";
+    public const string AboutDisclaimer = "It's not affiliated with or endorsed by Toby Fox.";
+    public const string SourceCodeLink = "Source code";
+    public const string LicenseButton = "License";
+    public const string NoticesButton = "Third-party notices";
+    #endregion
+
     #region OptionsPage
     public const string OptionsTitle = "Choose components";
     public const string OptionsSubtitle = $"Choose which features of {AppName} you want to install.";
@@ -70,6 +82,7 @@ public static class Strings
     public const string OfflineHelpLang = "the language files";
     public const string OfflineHelpScripts = "the translation mod (always needed)";
     public const string OfflineHelpBorders = "needed only if you install borders";
+    public const string OfflineHelpNoLink = "(no download link)";
     
     // stuff for the disabled android feature
     public static string OfflineHelpOverride(string platform, string fileName) =>

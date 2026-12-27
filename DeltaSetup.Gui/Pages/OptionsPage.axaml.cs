@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Media;
 using DeltaSetup.Core;
 using DeltaSetup.Gui.Dialogs;
 using DeltaSetup.Shared;
@@ -20,7 +21,7 @@ public partial class OptionsPage : UserControl, IWizardPage
 	private sealed class ComponentRow
 	{
 		public required CheckBox Box { get; init; }
-		public required StackPanel Panel { get; init; }
+		public required Grid Panel { get; init; }
 		public required string Description { get; init; }
 		public Action<bool>? OnChanged { get; init; }
 		public bool Locked { get; set; }
@@ -139,14 +140,17 @@ public partial class OptionsPage : UserControl, IWizardPage
 		var label = new TextBlock
 		{
 			Text = name,
+			TextWrapping = TextWrapping.Wrap,
 			VerticalAlignment = VerticalAlignment.Center
 		};
 
-		var panel = new StackPanel
+		// A grid, not a horizontal stack: the label needs a limited width to wrap.
+		var panel = new Grid
 		{
-			Orientation = Orientation.Horizontal,
-			Spacing = 6
+			ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+			ColumnSpacing = 6
 		};
+		Grid.SetColumn(label, 1);
 		panel.Children.Add(box);
 		panel.Children.Add(label);
 

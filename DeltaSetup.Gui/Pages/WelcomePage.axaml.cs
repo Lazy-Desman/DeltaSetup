@@ -1,9 +1,11 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Platform;
 using Avalonia.Threading;
+using DeltaSetup.Gui.Dialogs;
 
 namespace DeltaSetup.Gui.Pages;
 
@@ -14,6 +16,13 @@ public partial class WelcomePage : UserControl, IWizardPage {
 	public string Subtitle => Strings.WelcomeSubtitle;
 	public string NextText => Strings.WelcomeStartButton;
 	public bool ShowBack => false;
+	public string ExtraButtonText => Strings.AboutButton;
+
+	public async Task OnExtraButtonAsync() {
+		if (TopLevel.GetTopLevel(this) is Window owner) {
+			await new AboutDialog { Icon = owner.Icon }.ShowDialog(owner);
+		}
+	}
 
 	public WelcomePage() {
 		InitializeComponent();

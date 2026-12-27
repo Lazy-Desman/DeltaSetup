@@ -1,0 +1,21 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DeltaSetup.Gui.Dialogs.TextViewerDialog"
+        Width="600" Height="440"
+        CanResize="False" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ClassicWindowBackground}">
+    <DockPanel Margin="12">
+        <Button x:Name="OkButton" DockPanel.Dock="Bottom" Margin="0,8,0,0" Classes="default"
+                IsDefault="True" IsCancel="True" MinWidth="80"
+                HorizontalAlignment="Right" HorizontalContentAlignment="Center" Click="OnOk" />
+        <!-- A list only lays out what is on screen; the notices are far too long for one text block. -->
+        <ListBox x:Name="Paragraphs" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                    <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </DockPanel>
+</Window>

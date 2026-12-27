@@ -21,7 +21,9 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>DeltaSetup</Product>
     <AssemblyTitle>DeltaSetup</AssemblyTitle>
-    <CompanyName>LazyDesman</CompanyName>
+    <Company>LazyDesman</Company>
+    <!-- Where the source is, shown in the About window. Forks should point to their own. -->
+    <RepositoryUrl>https://github.com/Lazy-Desman/DeltaSetup</RepositoryUrl>
     <Copyright>Copyright © 2027 LazyDesman (and contributors)</Copyright>
   </PropertyGroup>
 
@@ -38,9 +40,9 @@
   <Import Project="Bundle.targets" />
 
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="12.2.1" />
-    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
-    <PackageReference Include="Avalonia.Themes.Simple" Version="12.2.1" />
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="12.2.2" />
     <PackageReference Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3">
       <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
       <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
@@ -66,4 +68,20 @@
   <ItemGroup Condition="'$(PatcherPackage)' != '' And Exists('$(PatcherPackage)')">
     <EmbeddedResource Include="$(PatcherPackage)" LogicalName="DeltaSetup.Patcher" />
   </ItemGroup>
+  <!-- The texts shown by the About window -->
+  <ItemGroup>
+    <EmbeddedResource Include="../LICENSE.txt" LogicalName="DeltaSetup.License" WithCulture="false" />
+    <EmbeddedResource Include="../THIRD-PARTY-NOTICES.txt" LogicalName="DeltaSetup.Notices" WithCulture="false" />
+  </ItemGroup>
+
+  <!-- Records the source address. -->
+  <Target Name="AddSourceMetadata" BeforeTargets="GetAssemblyAttributes"
+          DependsOnTargets="InitializeSourceControlInformation">
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>SourceUrl</_Parameter1>
+        <_Parameter2>$(RepositoryUrl)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
 </Project>

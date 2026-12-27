@@ -25,15 +25,15 @@ public partial class OfflineHelpDialog : Window {
         LinkPreviewText.TextTrimming = TextTrimming.PathSegmentEllipsis;
 
         // The addresses come from Sources and Platforms, so they only need changing there.
-        AddFile(Strings.OfflineHelpLang, Sources.Lang.FileName, Sources.Lang.Url);
-        AddFile(Strings.OfflineHelpScripts, Sources.Scripts.FileName, Sources.Scripts.Url);
-        AddFile(Strings.OfflineHelpBorders, Sources.Borders.FileName, Sources.Borders.Url);
+        AddFile(Strings.OfflineHelpLang, Sources.Lang.FileName, Sources.Lang.Url ?? Sources.Lang.MirrorUrl);
+        AddFile(Strings.OfflineHelpScripts, Sources.Scripts.FileName, Sources.Scripts.Url ?? Sources.Scripts.MirrorUrl);
+        AddFile(Strings.OfflineHelpBorders, Sources.Borders.FileName, Sources.Borders.Url ?? Sources.Borders.MirrorUrl);
 
         foreach (var platform in Platforms.EnabledPlatforms) {
             for (var i = 0; i < platform.OverrideUrls.Count; i++) {
                 var url = platform.OverrideUrls[i];
-                var description = Strings.OfflineHelpOverride(
-                    Strings.PlatformName(platform.Kind), Sources.Override(i, url).FileName);
+                var offlineName = $"override_{platform.OverrideName}_{i}{ArchiveFormats.GetExtension(url) ?? ".7z"}";
+                var description = Strings.OfflineHelpOverride(Strings.PlatformName(platform.Kind), offlineName);
                 AddFile(description, url[(url.LastIndexOf('/') + 1)..], url);
             }
         }
@@ -48,7 +48,16 @@ public partial class OfflineHelpDialog : Window {
     }
 
     // One "filename: description" entry, wrapping like an ordinary paragraph.
-    private void AddFile(string description, string fileName, string url) {
+    private void AddFile(string description, string fileName, string? url) {
+        // A source without addresses has nothing to link to.
+        if (url == null) {
+            FilePanel.Children.Add(new TextBlock {
+                Text = $"{fileName}: {description} {Strings.OfflineHelpNoLink}",
+                TextWrapping = TextWrapping.Wrap
+            });
+            return;
+        }
+
         var link = new HyperlinkButton {
             Content = fileName,
             NavigateUri = new Uri(url),
