@@ -1,6 +1,6 @@
 # What is this?
 
-This is the source code for the DELTARUNE Translation installer by LazyDesman. It can also apply Deltranslate to DeltaQuick.
+This is the source code for DeltaSetup by LazyDesman (and contributors). It's mainly used to apply the Deltranslate patch to deltarune and download rhe translation files for a language.
 
 # Files to change
 
@@ -14,7 +14,7 @@ This is the source code for the DELTARUNE Translation installer by LazyDesman. I
 ## DeltaSetup.Core
 - In `Sources.cs` provide a link to your translation archive (the archive that will be extracted into the game folder). If you don't have a mirror, make it the same as the main link. Make sure the same file has the same archive extension everywhere (possible archive formats are listed in `ArchiveFormats.cs`). Change the other two files the same way if you want to have different sources.
 
-- In `PlatformInfo.cs` you can choose which game platforms will be supported (by default it's Windows and macOS only).
+- In `PlatformInfo.cs` you can choose which GAME platforms will be supported (by default its Windows and macOS only).
 
 ## DeltaSetup.Gui
 - In the `Assets` folder change the assets to your liking:
@@ -25,7 +25,7 @@ This is the source code for the DELTARUNE Translation installer by LazyDesman. I
 
 - In `DeltaSetup.Gui.csproj`:
     - change the `en` language codes to yours
-    - if you want to embed the downloadable archives into the executable, set `false` to `true` for the ones you want to embed, then put the files into the folder that the `BundleDir` tag says
+    - if you want to embed the downloadable archives into the executable, set `false` to `true` for the ones you want to embed, then put the files into the folder that the `BundleDir` tag says (if in `Sources.cs` you didn't set the links to be `null`, then these will only be used if the downloads fails.)
 
 - In `MainWindow.axaml`:
     - change "Width" and "Height" if want to make the installer window bigger
@@ -34,7 +34,7 @@ This is the source code for the DELTARUNE Translation installer by LazyDesman. I
 - In `Strings.cs` translate the strings from English to your language.
 
 ## DeltaSetup.Shared
-- Theoratically it should be possible for the installer to support Underale instead of DELTARUNE. To do this, change `GameName` to "Undertale" (exact casing), and `SteamAppId` to "391540" in `GameLayout.cs`.
+- Theoretically it should be possible for the installer to support Underale instead of DELTARUNE. To do this, change `GameName` to "Undertale" (exact casing), and `SteamAppId` to "391540" in `GameLayout.cs`.
 
 # Building the installer
 (The pre-built version in the Releases tab automatically gets rebuilt on every update. It installs the mod, and downloads the English localization files. This is provided, so translation developers can install the mod if they haven't made their own installers already. ATTENTION: THE LANG FOLDER IN THE GAME FILES WILL BE OVERRIDDEN DURING INSTALL (if not deselected on the "Options" page), BE CAREFUL TO NOT LOSE ANY DATA!)
