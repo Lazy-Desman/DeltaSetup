@@ -44,6 +44,7 @@ To build the installer you have to have .NET 10 installed.
 Do this for every platform you want to make an installer for (recommended platforms are `win-x64`, `linux-x64`, `osx-x64`, `osx-arm64`):
 - on Windows, run `tools\build-gui.bat <platform here>` and then `tools\package.bat <platform here>`. For the macOS platforms, `build-gui.bat` already does the packaging.
 - on Linux or macOS, run `tools/build-gui.sh <platform here>` and then `tools/package.sh <platform here>`.
+- for the macOS builds, with `tools/build-gui.sh` you need to have [rcodesign](https://github.com/indygreg/apple-platform-rs/releases/latest) in your PATH, with `tools/package.sh` it will be downloaded automatically into the `artifacts` folder
 - the finished distributable files will be in `artifacts/dist`.
 # Offline installation
 

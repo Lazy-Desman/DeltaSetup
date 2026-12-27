@@ -165,7 +165,7 @@ public static class GameLocator
             @"Program Files\"  + GameLayout.GameName
         ];
 
-        foreach (DriveInfo drive in DriveInfo.GetDrives())
+        foreach (var drive in DriveInfo.GetDrives())
         {
             if (!drive.IsReady)
             {
