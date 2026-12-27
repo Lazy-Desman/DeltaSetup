@@ -24,7 +24,7 @@ public partial class ProgressPage : UserControl, IWizardPage {
     private Task _runTask = Task.CompletedTask;
     private RunState _runState = RunState.Idle;
     private InstallStep _step = InstallStep.Downloading;
-    private string? _openLogPath;   // set only after a failure that left a log
+    private string? _openLogPath;   // set once an install has ended and left a log
 
     public ProgressPage() : this(new WizardContext()) {
     }
@@ -131,6 +131,7 @@ public partial class ProgressPage : UserControl, IWizardPage {
         if (error == null) {
             // Stay here, with the log visible, until the user clicks Next.
             _runState = RunState.Completed;
+            _openLogPath = patcherLog;
             ShowLog();
             StatusText.Text = Strings.ProgressCompleted;
             Bar.IsIndeterminate = false;

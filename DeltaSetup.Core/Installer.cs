@@ -124,8 +124,8 @@ public sealed class Installer(IInstallEnvironment environment, InstallSources? s
             }
 
             if (result.Succeeded) {
-                DeleteLog(logPath);
-                return InstallResult.Success;
+                // The log stays, so it can be opened from the progress page.
+                return InstallResult.Success with { LogPath = PatcherLog.Read(logPath)?.Path };
             }
 
             var log = PatcherLog.Read(logPath);
@@ -145,14 +145,6 @@ public sealed class Installer(IInstallEnvironment environment, InstallSources? s
             return InstallResult.Failed(InstallFailure.Extract, ex.InnerException?.Message) with { FileName = ex.FileName };
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             return InstallResult.Failed(InstallFailure.Files, Describe(ex));
-        }
-    }
-
-    private static void DeleteLog(string path) {
-        try {
-            File.Delete(path);
-        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            // only a leftover in the temp folder
         }
     }
 
