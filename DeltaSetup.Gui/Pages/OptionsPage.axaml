@@ -1,0 +1,45 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="DeltaSetup.Gui.Pages.OptionsPage">
+    <Grid RowDefinitions="Auto,*">
+
+        <TextBlock x:Name="IntroText" Grid.Row="0" Margin="0,0,0,12" TextWrapping="Wrap" />
+
+        <Grid x:Name="RootGrid" Grid.Row="1" ColumnDefinitions="20*,12,23*,12,20*">
+
+            <!-- Column 1: platform, with the offline help at the bottom -->
+            <DockPanel Grid.Column="0">
+                <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,8,Auto">
+                    <TextBlock x:Name="HelpLabel" VerticalAlignment="Top" HorizontalAlignment="Right" TextWrapping="Wrap" />
+                    <Button x:Name="HelpButton" Grid.Column="2" VerticalAlignment="Top" Content="?" FontWeight="Bold"
+                            Width="20" Height="20" MinWidth="0" MinHeight="0" Padding="0" CornerRadius="12"
+                            HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                            Click="OnHelp" />
+                </Grid>
+
+                <!-- Scrolls in case both messages don't fit the narrow column -->
+                <ScrollViewer Margin="0,0,0,4">
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Name="PlatformLabel" TextWrapping="Wrap" />
+                        <ComboBox x:Name="PlatformCombo" HorizontalAlignment="Stretch" />
+                        <TextBlock x:Name="JavaMessage" TextWrapping="Wrap" IsVisible="False" Foreground="IndianRed" />
+                        <TextBlock x:Name="ApktoolMessage" TextWrapping="Wrap" IsVisible="False" Foreground="IndianRed" />
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+
+            <!-- Column 2: component list -->
+            <HeaderedContentControl x:Name="ComponentsGroup" Grid.Column="2" Classes="GroupBox">
+                <ListBox x:Name="ComponentList" SelectionChanged="OnComponentSelected"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+            </HeaderedContentControl>
+
+            <!-- Column 3: description of the selected component -->
+            <HeaderedContentControl x:Name="DescriptionGroup" Grid.Column="4" Classes="GroupBox">
+                <ScrollViewer>
+                    <TextBlock x:Name="DescriptionText" TextWrapping="Wrap" Opacity="0.8" />
+                </ScrollViewer>
+            </HeaderedContentControl>
+        </Grid>
+    </Grid>
+</UserControl>

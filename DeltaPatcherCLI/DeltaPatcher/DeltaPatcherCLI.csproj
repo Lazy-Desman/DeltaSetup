@@ -3,15 +3,18 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>disable</Nullable>
+    <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>copyused</TrimMode>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
     <DebugType>embedded</DebugType>
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+    <InvariantGlobalization>true</InvariantGlobalization>
     <!-- Change here to your lang code -->
     <NeutralLanguage>en</NeutralLanguage>
     <ResourceLanguages>en</ResourceLanguages>
@@ -19,47 +22,57 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Version>1.7.0</Version>
+    <Version>1.8.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <Product>Deltranslate Installer</Product>
-    <AssemblyTitle>DeltraPatcherCLI</AssemblyTitle>
-    <CompanyName>LazyDesman</CompanyName>
-    <Copyright>Copyright 2026</Copyright>
+    <Product>DeltaSetup Patcher</Product>
+    <AssemblyTitle>DeltaPatcherCLI</AssemblyTitle>
+    <Company>LazyDesman</Company>
+    <Copyright>Copyright © 2027 LazyDesman (and contributors)</Copyright>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="5.3.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="5.9.0" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\UndertaleModTool\Underanalyzer\Underanalyzer\Underanalyzer.csproj" />
     <ProjectReference Include="..\UndertaleModTool\UndertaleModLib\UndertaleModLib.csproj" />
+    <ProjectReference Include="..\..\DeltaSetup.Shared\DeltaSetup.Shared.csproj" />
+
     <TrimmerRootAssembly Include="Underanalyzer" />
     <TrimmerRootAssembly Include="UndertaleModLib" />
     <TrimmerRootAssembly Include="Magick.NET-Q8-AnyCPU" />
+    <!-- Keeps ScriptGlobals whole: scripts use it, and the trimmer can't see that. -->
+    <TrimmerRootAssembly Include="DeltaPatcherCLI" />
   </ItemGroup>
-
-  <ItemGroup>
-    <Compile Update="LocalizedText.cs">
-      <DesignTime>True</DesignTime>
-      <AutoGen>True</AutoGen>
-    </Compile>
-  </ItemGroup>
-
-  <Target Name="DeleteXML" AfterTargets="AfterPublish">
-    <Message Text="$(PublishDir)UndertaleModLib.xml" Importance="high" />
-    <Exec Command="del /F /Q $(PublishDir)UndertaleModLib.xml" IgnoreExitCode="true" />
-  </Target>
 
   <ItemGroup>
     <EmbeddedResource Include="apktool.yml" />
-  </ItemGroup>
-  <ItemGroup>
     <EmbeddedResource Include="AndroidManifest.xml" />
   </ItemGroup>
+  
+  <Target Name="DeleteXML" AfterTargets="Publish">
+    <Delete Files="$(PublishDir)UndertaleModLib.xml" />
+  </Target>
 
-  <PropertyGroup>
-    <TrimMode>copyused</TrimMode>
-    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
-  </PropertyGroup>
+  <!-- GameSpecificData (the decompiler's game data, from UndertaleModLib) already arrives here through the project reference,
+       but UndertaleModLib marks it "leave next to the exe". The patcher runs from its self-extract folder and never looks
+       next to the exe, so the files are marked as part of the single-file bundle instead. -->
+  <Target Name="BundleGameSpecificData" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(PublishSingleFile)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)"
+                             Condition="$([System.String]::new('%(RelativePath)').Replace('/', '\').StartsWith('GameSpecificData\'))"
+                             ExcludeFromSingleFile="false" />
+    </ItemGroup>
+  </Target>
+
+  <!-- ...and stop the publish if that stopped working, instead of shipping a patcher that quietly decompiles without the data. -->
+  <Target Name="CheckGameSpecificDataIsBundled" AfterTargets="BundleGameSpecificData" Condition="'$(PublishSingleFile)' == 'true'">
+    <ItemGroup>
+      <_GameData Include="@(ResolvedFileToPublish)" Condition="$([System.String]::new('%(RelativePath)').Replace('/', '\').StartsWith('GameSpecificData\'))" />
+      <_GameDataLoose Include="@(_GameData)" Condition="'%(ExcludeFromSingleFile)' == 'true'" />
+    </ItemGroup>
+    <Warning Condition="'@(_GameData)' == ''" Text="No GameSpecificData files are being published. Possibly as a result of an upstream UndertaleModLib change?" />
+    <Error Condition="'@(_GameDataLoose)' != ''" Text="GameSpecificData would be published next to the exe, where the patcher never looks: @(_GameDataLoose->'%(RelativePath)')." />
+  </Target>
 </Project>

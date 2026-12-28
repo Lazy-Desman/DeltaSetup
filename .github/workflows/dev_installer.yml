@@ -1,18 +1,17 @@
-name: Build and Release Installer
-
+name: Build and Release Old Installer
+# workflow for the old Inno Setup installer
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "README.MD"
-      - ".gitignore"
+  workflow_dispatch:
+  #push:
+  #  branches: [ main ]
+  #  paths: [ "setup.iss" ]
 
 permissions:
   contents: write
 
 env:
   APKTOOL_REPO: iBotPeaches/Apktool
-  SOLUTION_PATH: DeltaPatcherCLI/DeltaPatcherCLI.sln
+  SOLUTION_PATH: DeltaPatcherCLI/DeltaPatcherCLI.slnx
   PUBLISH_DIR: DeltaPatcherCLI/DeltaPatcher/bin/Release/net10.0/win-x64/publish
   EXE_NAME: DeltaPatcherCLI.exe
   ARCHIVE_NAME: DeltaPatcherCLI.7z
@@ -22,12 +21,14 @@ env:
 
 jobs:
   build:
+    if: false     # set to true to re-enable
     runs-on: windows-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          submodules: recursive
       - name: Enable apktool bundling
         shell: pwsh
         run: |

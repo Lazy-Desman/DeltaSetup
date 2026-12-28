@@ -1,0 +1,92 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d" d:DesignWidth="560" d:DesignHeight="420"
+        x:Class="DeltaSetup.Gui.MainWindow"
+        Width="560" Height="420"
+        CanResize="False"
+        WindowStartupLocation="CenterScreen"
+        Icon="avares://DeltaSetup.Gui/Assets/icon.ico"
+        Background="{DynamicResource ClassicWindowBackground}">
+
+<Window.Resources>
+        <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                        <ResourceDictionary x:Key="Light">
+                                <SolidColorBrush x:Key="HeaderBackground">White</SolidColorBrush>
+                        </ResourceDictionary>
+                        <ResourceDictionary x:Key="Dark">
+                                <SolidColorBrush x:Key="HeaderBackground">Black</SolidColorBrush>
+                        </ResourceDictionary>
+                </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+</Window.Resources>
+        
+<Window.Styles>
+        <Style Selector="Grid#MainArea.banner">
+                <Setter Property="Background" Value="{DynamicResource HeaderBackground}" />
+        </Style>
+</Window.Styles>
+
+<Grid RowDefinitions="*,10,10,Auto" ColumnDefinitions="Auto,*">
+    <!-- Banner, only on the finish page (change
+         RenderOptions.BitmapInterpolationMode to
+         "HighQuality" if banner is not pixel-art) -->
+    <Image x:Name="BannerImage" Grid.Row="0" Grid.RowSpan="2" Grid.Column="0"
+           Source="avares://DeltaSetup.Gui/Assets/banner.png"
+           Stretch="Uniform" IsVisible="False"
+           RenderOptions.BitmapInterpolationMode="None" />
+
+    <!-- Main content -->
+    <Grid x:Name="MainArea" Grid.Row="0" Grid.RowSpan="2" Grid.Column="1" RowDefinitions="Auto,Auto,*">
+
+        <Border x:Name="HeaderPanel" Grid.Row="0" Background="{DynamicResource HeaderBackground}">
+            <Grid ColumnDefinitions="Auto,*">
+                    <!-- change RenderOptions.BitmapInterpolationMode to
+                         "None" if logo is pixel-art -->
+                    <Image Grid.Column="0" Height="74" Margin="0"
+                           Source="avares://DeltaSetup.Gui/Assets/logo.png"
+                           Stretch="Uniform"
+                           RenderOptions.BitmapInterpolationMode="HighQuality" />
+                <StackPanel Grid.Column="1" Margin="4,0,12,0"
+                            VerticalAlignment="Center" Spacing="2">
+                    <TextBlock x:Name="TitleText" FontWeight="Bold" />
+                    <TextBlock x:Name="SubtitleText" Margin="12,0,0,0"
+                               Opacity="0.8" TextWrapping="Wrap" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+            <Border x:Name="HeaderSeparator" Grid.Row="1" Height="2"
+                    Background="{DynamicResource ClassicEtched}" />
+
+        <ContentControl x:Name="PageHost" Grid.Row="2" Margin="16,12" />
+    </Grid>
+
+    <!-- Footer -->
+    <Grid x:Name="FooterBranding" Grid.Row="1" Grid.RowSpan="2"
+          Grid.Column="0" Grid.ColumnSpan="2"
+          Margin="12,0" ColumnDefinitions="Auto,*">
+        <TextBlock x:Name="FooterLabel" Grid.Column="0" Text="SURVEY_PROGRAM"
+                   Opacity="0.6" VerticalAlignment="Center" Margin="0,0,6,0" />
+        <Border Grid.Column="1" Height="2" Background="{DynamicResource ClassicEtched}"
+                VerticalAlignment="Top" Margin="0,10,0,0" />
+    </Grid>
+
+    <!-- Buttons -->
+    <Grid Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Margin="12,8,12,12"
+          ColumnDefinitions="Auto,*,Auto">
+            <!-- Left Aligned Buttons -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Spacing="8">
+                    <Button x:Name="ExtraButton" MinWidth="80" IsVisible="False" Click="OnExtra" />
+            </StackPanel>
+            <!-- Right Aligned Buttons -->
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="BackButton" MinWidth="80" Click="OnBack" />
+                    <Button x:Name="NextButton" MinWidth="80" Click="OnNext" Classes="default" IsDefault="True" />
+                    <Button x:Name="CancelButton" MinWidth="80" Click="OnCancel" IsCancel="True" />
+            </StackPanel>
+    </Grid>
+</Grid>
+</Window>

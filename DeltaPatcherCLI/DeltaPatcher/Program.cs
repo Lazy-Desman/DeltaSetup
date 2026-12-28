@@ -1,136 +1,60 @@
-﻿using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Scripting;
-using Microsoft.CodeAnalysis.Scripting;
-using System.Collections.Immutable;
-using System.Diagnostics;
-using System.IO.Compression;
-using System.Reflection;
-using System.Runtime;
-using System.Runtime.InteropServices;
+﻿using System.Reflection;
 using System.Text;
-using System.Text.Json;
+using Microsoft.CodeAnalysis.Scripting;
 using UndertaleModLib;
-using UndertaleModLib.Project;
 using UndertaleModLib.Scripting;
+using DeltaSetup.Shared;
 
 namespace DeltaPatcherCLI;
 
-internal class Program
+internal partial class Program
 {
-    private enum Platforms
-    {
-        Windows,
-        Mac,
-        Linux,
-        Droid,
-        Switch,
-        Ps4,
-        Ps5,
-        Xbox
-    }
+    // One folder per run, so two patchers (or a leftover of a killed one) never trip over each other.
+    public static readonly string ProgramTmpPath = TempFolders.NewPath(TempFolders.PatcherPrefix);
 
-    private class Platform
-    {
-        public readonly Platforms Type;
-        public Platform(Platforms type)     // explicitly state the platform
-        {
-            Type = type;
-        }
-        public Platform(string gamePath)        // detect the platform
-        {
-            // check chapter select for source platform
-            if (File.Exists(Path.Join(gamePath, "data.win")))
-                Type = Platforms.Windows;
-            else if (File.Exists(Path.Join(gamePath, "game.ios")))
-                Type = Platforms.Mac;
-            else if (File.Exists(Path.Join(gamePath, "game.unx")))
-                Type = Platforms.Linux;
-            else if (File.Exists(Path.Join(gamePath, "game.win")))
-            {
-                // determine console variant
-                var foundPlatform = false;
-                foreach (var dir in Directory.GetDirectories(gamePath))
-                {
-                    if (dir.EndsWith("_switch"))
-                    {
-                        Type = Platforms.Switch;
-                        foundPlatform = true;
-                        break;
-                    }
-                    if (dir.EndsWith("_ps4"))
-                    {
-                        Type = Platforms.Ps4;
-                        foundPlatform = true;
-                        break;
-                    }
-                    if (dir.EndsWith("_ps5"))
-                    {
-                        Type = Platforms.Ps5;
-                        foundPlatform = true;
-                        break;
-                    }
-                    if (dir.EndsWith("_xbox"))
-                    {
-                        Type = Platforms.Xbox;
-                        foundPlatform = true;
-                        break;
-                    }
-                }
-                if (!foundPlatform)
-                    throw new FileNotFoundException($"Couldn't determine console variant at {gamePath}");
-            }
-            else
-                throw new FileNotFoundException($"No valid game files found at {gamePath}");
-        }
-        public string DataName => Type switch
-        {
-            Platforms.Windows => "data.win",
-            Platforms.Mac => "game.ios", // < common on macOS, iOS and tvOS runners
-            Platforms.Linux => "game.unx", // maybe one day Toby will make a native linux build like for undertale
-            Platforms.Droid => "game.droid",
-            Platforms.Switch or Platforms.Ps4 or Platforms.Ps5 or Platforms.Xbox => "game.win", // < common on Switch, PS4, PS5 and Xbox GDK runners
-            _ => throw new InvalidOperationException("No DataName associated with platform!")
-        };
-        public string Suffix => Type switch
-        {
-            Platforms.Windows or Platforms.Droid => "_windows",
-            Platforms.Mac => "_mac",
-            Platforms.Linux => "_linux",
-            Platforms.Switch => "_switch",
-            Platforms.Ps4 => "_ps4",
-            Platforms.Ps5 => "_ps5",
-            Platforms.Xbox => "_xbox",
-            _ => throw new InvalidOperationException("No directory suffix associated with platform!")
-        };
+    // Message boxes only when a person is at this console; see ScriptGlobals.ShowMessage.
+    internal static bool UseNativeDialogs => OperatingSystem.IsWindows() && !Console.IsOutputRedirected;
 
-        public bool? AddBorders => Type switch
-        {
-            Platforms.Droid => true,    // force borders
-            Platforms.Switch or Platforms.Ps4 or Platforms.Ps5 or Platforms.Xbox => false,  // already has borders
-            _ => null   // user decides
-        };
-    }
-
-    public static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-    public static readonly string ProgramTmpPath = Path.Join(Path.GetTempPath(), "DeltaPatcher");
-
-    private static ScriptOptions _scriptOptions;
+    private static ScriptOptions _scriptOptions = ScriptOptions.Default;
     private static readonly string Version = Assembly.GetExecutingAssembly().GetName().Version!.ToString(3);
     private static readonly StringBuilder OutputTextBuilder = new();
     private static bool _writeOutputToFile = true;
-    private static Platform _targetPlatform = new(Platforms.Windows);
-    private static Platform SourcePlatform { get => field ?? _targetPlatform; set; }
+    private static GamePlatform _targetPlatform = GamePlatform.Windows;
+
+    private static GamePlatform SourcePlatform { get => field is GamePlatform.NotSet ? _targetPlatform : field; set; } = GamePlatform.NotSet;
     private static bool _makeBackups;
     private static bool _addBorders;
-    private static OrderedDictionary<string, string> _filesToPatch;      // key: chapter name, value: path to folder the data file is in relative to gamePath (without the platform suffix)
+    private static volatile bool _committing;
+    private static List<int> _filesToPatch = [];      // 0 = menu, number = chapter number
 
-    private static async Task Main(string[] args)
+    private static async Task<int> Main(string[] args)
     {
-        DeleteDirectoryNoReadOnly(ProgramTmpPath, true);    // fully fresh start
-        var gamePath = "";
-        var scriptsPath = "";
-        string outputPath = null;
-        List<string> overridePaths = null;
+        var exitCode = await RunAsync(args);
+        Environment.Exit(exitCode);     // scripts or native libraries may leave foreground threads behind
+        return exitCode;
+    }
+
+    private static async Task<int> RunAsync(string[] args)
+    {
+        try { Console.OutputEncoding = Encoding.UTF8; }
+        catch (IOException) { } // no console attached; the redirected stream still gets UTF-8
+
+        Console.CancelKeyPress += (_, e) =>
+        {
+            // Ctrl+C in the middle of the file swap would leave the game without its data files.
+            if (_committing)
+                e.Cancel = true;
+        };
+
+        // "DeltaPatcher" is the fixed folder old versions used
+        TempFolders.SweepStale(TempFolders.PatcherPrefix, legacyName: "DeltaPatcher");
+
+        string gamePath;
+        var logDirectory = "";      // where the failure log goes unless --log says otherwise
+        var options = new Arguments();
+        var quickEditDisabled = false;
+        var succeeded = false;
+        List<PendingFile> pending = [];     // filled before the first byte is patched, so the catch block can clean up
 
         try
         {
@@ -139,104 +63,24 @@ internal class Program
             WriteLine(LocalizedText.DevelopedBy1);
             WriteLine("-----------------------------------");
 
-            for (var i = 0; i < args.Length; i++)
-            {
-                switch (args[i])
-                {
-                    case "--game" when i + 1 < args.Length:
-                        gamePath = args[++i];
-                        // fix Mac paths
-                        if (Directory.Exists(Path.Join(gamePath, "DELTARUNE.app")))
-                            gamePath = Path.Join(gamePath, "DELTARUNE.app");
-                        if (Path.GetExtension(gamePath)?.ToLowerInvariant() == ".app")
-                            gamePath = Path.Combine(gamePath, "Contents", "Resources");
-                        else if (File.Exists(Path.Join(gamePath, "assets", "game.unx")))
-                            // just an assumption based on the linux undertale build's structure
-                            gamePath = Path.Join(gamePath, "assets");
-                        break;
-                    case "--scripts" when i + 1 < args.Length:
-                        scriptsPath = args[++i];
-                        break;
-                    case "--output" or "--out" or "-o" when i + 1 < args.Length:
-                        outputPath = args[++i];
-                        break;
-                    case "--mac":
-                    case "--osx":
-                    case "--macos":
-                    case "--macosx":
-                        _targetPlatform = new Platform(Platforms.Mac);
-                        break;
-                    case "--linux":
-                        _targetPlatform = new Platform(Platforms.Linux);
-                        break;
-                    case "--droid":
-                    case "--android":
-                    case "--quick":
-                    case "--quicktale":
-                    case "--deltaquick":
-                        _targetPlatform = new Platform(Platforms.Droid);
-                        break;
-                    case "--switch":
-                    case "--switch2": // maybe the two switch platforms needs to be separate?
-                        _targetPlatform = new Platform(Platforms.Switch);
-                        break;
-                    case "--ps4":
-                        _targetPlatform = new Platform(Platforms.Ps4);
-                        break;
-                    case "--ps5":
-                        _targetPlatform = new Platform(Platforms.Ps5);
-                        break;
-                    case "--xbox":
-                        _targetPlatform = new Platform(Platforms.Xbox);
-                        break;
-                    case "--make-backups":
-                        _makeBackups = true;
-                        break;
-                    case "--borders":
-                        _addBorders = true;
-                        // needs to be next to scripts folder
-                        if (i + 1 < args.Length && Directory.Exists(args[i + 1]))
-                            CopyDirectory(args[++i], Path.Join(ProgramTmpPath, "borders"));
-                        break;
-                    case "--override" when i + 1 < args.Length:
-                        overridePaths ??= [];
-                        overridePaths.Add(args[++i]);
-                        break;
-                    case "--files" when i + 1 < args.Length:
-                        _filesToPatch = [];
-                        foreach (var entry in args[++i].Split(","))
-                        {
-                            var lower = entry.ToLower().Trim();
-                            if (lower is "menu" or "chapter_select" or "selector" or "chapter0" or "ch0")
-                                _filesToPatch.TryAdd("Menu", "");
-                            else if ((lower.StartsWith("chapter") || lower.StartsWith("ch")) && char.IsDigit(lower[^1]))
-                                _filesToPatch.TryAdd($"Chapter{lower[^1]}", $"chapter{lower[^1]}");
-                        }
+            if (ParseArguments(args, options) is { } exitCode)
+                return exitCode;
 
-                        break;
-                }
-            }
-
-            outputPath ??= gamePath;
+            gamePath = options.GamePath;
+            var scriptsPath = options.ScriptsPath;
+            var outputPath = options.OutputPath ?? gamePath;
+            logDirectory = gamePath;    // the game folder as the user gave it, not the temporary copy Android builds work on
 
             if (string.IsNullOrEmpty(gamePath) || string.IsNullOrEmpty(scriptsPath))
             {
-                WriteLine(LocalizedText.Usage1);
-                WriteLine(LocalizedText.Usage2);
-                WriteLine();
-                WriteLine(LocalizedText.Usage3);
-
-                WriteLine(IsWindows
-                    ? "DeltarunePatcherCLI.exe --game \"C:\\Games\\DELTARUNE\" --scripts \"C:\\Temp\\scripts\""
-                    : "DeltarunePatcherCLI --game \"/home/User/Games/DELTARUNE\" --scripts \"/home/User/Temp/scripts\"");
-
-                Environment.Exit(0);
+                WriteUsage();
+                return args.Length == 0 ? PatcherExitCodes.Success : PatcherExitCodes.BadArguments;
             }
 
             if (!ValidatePaths(gamePath, scriptsPath))
             {
                 WriteLine(LocalizedText.PathError1);
-                Environment.Exit(1);
+                return PatcherExitCodes.BadArguments;
             }
 
             _scriptOptions = ScriptOptions.Default
@@ -253,192 +97,138 @@ internal class Program
                             .WithFileEncoding(Encoding.UTF8);
 
             ConsoleQuickEditSwitcher.SwitchQuickMode(false);
+            quickEditDisabled = true;
 
-            if (_targetPlatform.AddBorders.HasValue)
-                _addBorders = _targetPlatform.AddBorders.Value;
+            _addBorders = _targetPlatform.AddBorders ?? _addBorders;
             
-            if (_addBorders && !Directory.Exists(Path.Join(ProgramTmpPath, "borders")))
+            if (_addBorders)
             {
-                if (Directory.Exists(Path.Join(scriptsPath, "..", "borders")))
-                    CopyDirectory(Path.Join(scriptsPath, "..", "borders"), Path.Join(ProgramTmpPath, "borders"));
-                else
+                // the scripts look for the borders next to their own folder, so that is where they go
+                var borders = options.BordersPath ?? Path.Join(scriptsPath, "..", PatcherFiles.BordersFolderName);
+                if (!Directory.Exists(borders))
                     throw new DirectoryNotFoundException(LocalizedText.BordersError1);
+
+                FileUtil.CopyDirectory(borders, Path.Join(ProgramTmpPath, PatcherFiles.BordersFolderName));
             }
             
-            CopyDirectory(scriptsPath, Path.Join(ProgramTmpPath, "scripts"));
+            FileUtil.CopyDirectory(scriptsPath, Path.Join(ProgramTmpPath, "scripts"));
             scriptsPath = Path.Join(ProgramTmpPath, "scripts");
             
-            if (overridePaths is not null)
-            {
-                foreach (var overridePath in overridePaths)
-                {
-                    List<string> excludedPaths = [];
-                    var workingPath = Path.Join(overridePath, "MoreSharedCodeChanges.txt");
-                    if (File.Exists(workingPath))
-                    {
-                        var newFileName = "MoreSharedCodeChanges.txt";
-                        while (File.Exists(Path.Join(scriptsPath, newFileName)))
-                            newFileName = "More" + newFileName;
-                        excludedPaths.Add(workingPath);
-                        FileCopyNoReadOnly(workingPath, Path.Join(scriptsPath, newFileName));
-                    }
-
-                    foreach (var dir in Directory.GetDirectories(overridePath))
-                    {
-                        workingPath = Path.Join(dir, "MoreCodeChanges.txt");
-                        if (!File.Exists(workingPath))
-                            continue;
-                        var dirName = new DirectoryInfo(dir).Name;
-                        var newFileName = "MoreCodeChanges.txt";
-                        while (File.Exists(Path.Join(scriptsPath, dirName, newFileName)))
-                            newFileName = "More" + newFileName;
-                        excludedPaths.Add(workingPath);
-                        FileCopyNoReadOnly(workingPath, Path.Join(scriptsPath, dirName, newFileName));
-                    }
-                    
-                    CopyDirectory(overridePath, scriptsPath, [.. excludedPaths]);
-                }
-            }
+            ApplyOverrides(options.OverridePaths, scriptsPath);
 
             // preparations
-            switch (_targetPlatform.Type)
+            switch (_targetPlatform)
             {
-                case Platforms.Droid:
-                    // determine source platform
-                    SourcePlatform = new Platform(gamePath);
-
-                    // copy game folder to tmp
-                    var tmpGameDir = Path.Join(ProgramTmpPath, "tmpGame");
-                    WriteLine(LocalizedText.CopyingFiles1);
-                    CopyDirectory(gamePath, tmpGameDir);
-
-                    gamePath = tmpGameDir;
+                case GamePlatform.Droid:
+                // determine source platform
+                    SourcePlatform = GameLayout.DetectPlatform(gamePath)
+                                     ?? throw new FileNotFoundException($"{LocalizedText.NoGameFiles} {gamePath}");
                     break;
-                case Platforms.Switch:
-                case Platforms.Ps4:
-                case Platforms.Ps5:
-                case Platforms.Xbox:
-                    // TODO: prompt the user to choose an nsz or somehow dump the game's RomFS here..?????
+                case GamePlatform.Switch:
+                case GamePlatform.Ps4:
+                case GamePlatform.Ps5:
+                case GamePlatform.Xbox:
+            // TODO: prompt the user to choose an nsz or somehow dump the game's RomFS here..?????
+            // NOTE: maybe dealing with the rom would be better in the GUI installer?
                     break;
             }
 
-            _filesToPatch ??= FindPresentChapters(gamePath);
-            
-            var moreChangesName = "MoreSharedCodeChanges.txt";
-            while (File.Exists(Path.Join(scriptsPath, moreChangesName)))
+            if (_targetPlatform != GamePlatform.Droid)
+                GameFiles.RecoverInterruptedRuns(gamePath,
+                    target => WriteLine($"{LocalizedText.RecoveredFile} {target}"));
+
+            if (_filesToPatch.Count == 0)     // no --files: everything that is there
+                _filesToPatch = [.. GameLayout.FindParts(gamePath, SourcePlatform)];
+            if (_filesToPatch.Count == 0)
+                throw new FileNotFoundException($"{LocalizedText.NoGameFiles} {gamePath}");
+            VerifyPartsExist(gamePath);
+
+            AndroidPackaging? android = null;
+            if (_targetPlatform == GamePlatform.Droid)
             {
-                // append MoreSharedCodeChanges.txt to SharedCodeChanges if exists
-                var codePath = Path.Join(scriptsPath, "SharedCodeChanges.txt");
-                var moreChanges = await File.ReadAllTextAsync(Path.Join(scriptsPath, moreChangesName));
-                var codeChanges = "";
-                if (File.Exists(codePath))
-                    codeChanges += await File.ReadAllTextAsync(codePath) + "\n\n";
-                await File.WriteAllTextAsync(codePath, codeChanges + moreChanges);
-                moreChangesName = "More" + moreChangesName;
+                // Everything that can go wrong with the tools or the output folder is found out now,
+                // not after all chapters are patched.
+                android = PrepareAndroidPackaging(outputPath);
+
+                var packSize = EstimateAndroidSize(gamePath);
+                EnsureFreeSpace(android.OutputDir, packSize);
+                EnsureFreeSpace(ProgramTmpPath, packSize * 2);
+
+                // copy the parts that are going to be packed to tmp
+                var tmpGameDir = Path.Join(ProgramTmpPath, "tmpGame");
+                WriteLine(LocalizedText.CopyingFiles1);
+                CopyGameForPacking(gamePath, tmpGameDir);
+                gamePath = tmpGameDir;
             }
 
-            foreach (var (chapter, value) in _filesToPatch)
+            // append MoreSharedCodeChanges.txt to SharedCodeChanges if exists
+            await MergeFragmentsAsync(scriptsPath, "SharedCodeChanges.txt", "MoreSharedCodeChanges.txt");
+
+            pending = [.. _filesToPatch.Select(part => new PendingFile(DataFilePath(gamePath, part)))];
+            PreflightFiles(pending, gamePath);
+
+            foreach (var part in _filesToPatch)
             {
-                var dataWin = value == ""
-                    ? SourcePlatform.DataName
-                    : Path.Join(value + SourcePlatform.Suffix, SourcePlatform.DataName);
-                if (_makeBackups)
-                    MakeBackup(gamePath, dataWin);
-                await ApplyChapterPatch(gamePath, scriptsPath, chapter, dataWin);
+                var dataWin = DataFilePath(gamePath, part);
+                await ApplyChapterPatch(dataWin, scriptsPath, GameParts.ScriptsFolder(part),
+                                        dataWin + PatcherFiles.StagedExtension);
             }
+
+            // don't overwrite the files until all others have been patched without issue
+            CommitFiles(pending, _makeBackups && android is null);   // backups of a throwaway copy would be pointless
 
             // post-patch actions
-            switch (_targetPlatform.Type)
+            switch (_targetPlatform)
             {
-                case Platforms.Droid:
-                    var apktoolPath = Path.Join(Path.GetTempPath(), "apktool.jar");
-                    if (!File.Exists(apktoolPath))
-                        // check besides executable if not in temp directory
-                        apktoolPath = Path.Join(Path.GetDirectoryName(Environment.ProcessPath), "apktool.jar");
-
-                    if (!File.Exists(apktoolPath))
-                        // can't proceed without apktool
-                        throw new FileNotFoundException("ERROR: apktool.jar not present!");
-                    
-                    var outputDir = Path.Join(outputPath, "packs");
-                    Directory.CreateDirectory(outputDir);
-                    var yml = ReadEmbeddedText("apktool.yml");
-                    var xml = ReadEmbeddedText("AndroidManifest.xml");
-                    WriteLine("\n-----------------------------------");
-                    WriteLine(LocalizedText.PackagingPacks1);
-                    foreach (var (chapter, value) in _filesToPatch)
-                    {
-                        var fileName = chapter == "Menu" ? "selector" : value + _targetPlatform.Suffix;
-                        WriteLine($"- {fileName}.pack");
-                        
-                        var chWorkDir = Path.Join(ProgramTmpPath, fileName);    // work dir for the current pack
-                        var chAssetsDir = Path.Join(chWorkDir, "assets");       // assets dir in work dir
-                        var dataPath = Path.Join(chAssetsDir, _targetPlatform.DataName);
-                        Directory.CreateDirectory(chWorkDir);
-                        
-                        if (chapter == "Menu")
-                        {
-                            Directory.CreateDirectory(chAssetsDir);
-                            File.Move(Path.Join(gamePath, SourcePlatform.DataName), dataPath);
-                            // it appears to be working without the lib folder, so for now it gets commented out
-                            //Directory.CreateDirectory(Path.Join(chWorkDir, "lib"));
-                            //ExtractEmbeddedZip("lib.zip", Path.Join(chWorkDir, "lib"));
-                        }
-                        else
-                        {
-                            Directory.Move(Path.Join(gamePath, value + SourcePlatform.Suffix), chAssetsDir);
-                            File.Move(Path.Join(chAssetsDir, SourcePlatform.DataName),
-                                Path.Join(chAssetsDir, _targetPlatform.DataName));
-                            DeleteDirectoryNoReadOnly(Path.Join(chAssetsDir, "vid"), true);
-                        }
-                        
-                        foreach (var bak in Directory.GetFiles(chAssetsDir, "*.bak"))
-                            File.Delete(bak);
-                        
-                        await File.WriteAllTextAsync(Path.Join(chWorkDir, "apktool.yml"),
-                            yml + "\napkFileName: " + fileName + ".pack");
-                        await File.WriteAllTextAsync(Path.Join(chWorkDir, "AndroidManifest.xml"), 
-                            chapter == "Menu" && _filesToPatch.Count > 1
-                                    ? xml.Replace("android:largeHeap=\"true\"", "")
-                                    : xml);
-                        RunCommand("java", $"-jar \"{apktoolPath}\" b \"{chWorkDir}\" -o \"{Path.Join(outputDir, fileName)}.pack\"");
-                        WriteLine(LocalizedText.Done1);
-                        DeleteDirectoryNoReadOnly(chWorkDir, true);
-                    }
-
+                case GamePlatform.Droid:
+                await PackageAndroidAsync(android!, gamePath);
                     break;
-                case Platforms.Switch:
-                case Platforms.Ps4:
-                case Platforms.Ps5:
-                case Platforms.Xbox:
+                case GamePlatform.Switch:
+                case GamePlatform.Ps4:
+                case GamePlatform.Ps5:
+                case GamePlatform.Xbox:
                     // TODO: add logic to copy the LayeredFS mod???
                     break;
             }
 
-            ConsoleQuickEditSwitcher.SwitchQuickMode(true);
-
             WriteLine("-----------------------------------");
             WriteLine(LocalizedText.PatchSuccess1);
             WriteLine(LocalizedText.PatchSuccess2);
+            succeeded = true;
 
-            // not in finally to make troubleshooting easier
-            DeleteDirectoryNoReadOnly(ProgramTmpPath, true);
+            if (options.LogPath is not null)
+            {
+                try
+                {
+                    string logText;
+                    lock (OutputTextBuilder)
+                        logText = OutputTextBuilder.ToString();     // a lock can't span an await, so take a snapshot
 
-            Environment.Exit(0);
+                    Directory.CreateDirectory(Path.GetDirectoryName(options.LogPath)!);
+                    await File.WriteAllTextAsync(options.LogPath, logText, Encoding.UTF8);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    WriteLine($"{LocalizedText.ErrorLog2} \"{options.LogPath}\".");
+                }
+            }
+
+            return PatcherExitCodes.Success;
         }
         catch (Exception ex)
         {
-            ConsoleQuickEditSwitcher.SwitchQuickMode(true);
+            // staged files must never stay behind next to the game's own
+            foreach (var file in pending)
+                TryDeleteFile(file.Staged);
 
+            WriteLine("-----------------------------------");
             if (ex is ScriptException)
             {
-                WriteLine("-----------------------------------");
-                WriteLine($"{LocalizedText.ScriptError1}");
+                WriteLine(LocalizedText.ScriptError1);
                 WriteLine(ex.Message);
             }
             else
             {
-                WriteLine("-----------------------------------");
                 WriteLine(LocalizedText.CriticalError1);
                 WriteLine(ex.Message);
 
@@ -449,177 +239,212 @@ internal class Program
                 }
             }
 
+            string failureLog;
+            lock (OutputTextBuilder)
+            {
+                failureLog = ex is ScriptException
+                    ? $"{ex.Message}\n\n\n{OutputTextBuilder}"
+                    : $"{ex.Message}\n\n{ex}\n\n\n{OutputTextBuilder}";
+            }
 
             _writeOutputToFile = false;
 
-            var logPath = Path.Combine(gamePath, "deltapatcher-log.txt");
-            try
+            var writtenTo = await WriteLogAsync(failureLog, options.LogPath, logDirectory);
+
+            WriteLine("-----------------------------------");
+            if (writtenTo is not null)
             {
-                var logText = ex is ScriptException
-                    ? $"{ex.Message}\n\n\n{OutputTextBuilder}"
-                    : $"{ex}\n\n\n{OutputTextBuilder}";
-
-                await File.WriteAllTextAsync(logPath, logText, Encoding.UTF8);
-
-                WriteLine("-----------------------------------");
-                WriteLine($"{LocalizedText.ErrorLog1} \"{logPath}\".");
+                WriteLine($"{LocalizedText.ErrorLog1} \"{writtenTo}\".");
             }
-            catch
+            else
             {
-                WriteLine("-----------------------------------");
-                WriteLine($"{LocalizedText.ErrorLog2} \"{logPath}\".");
                 WriteLine(LocalizedText.ErrorLog3);
 
-                Console.ReadKey();
+                if (!Console.IsInputRedirected)
+                    Console.ReadKey();
             }
 
-            Environment.Exit(2);
+            if (options.KeepTemp)
+                WriteLine($"{LocalizedText.TempKept} \"{ProgramTmpPath}\".");
+
+            return PatcherExitCodes.Failure;
+        }
+        finally
+        {
+            if (quickEditDisabled)
+                ConsoleQuickEditSwitcher.SwitchQuickMode(true);
+
+            // Only a failed run with --keep-temp leaves anything behind. A cleanup problem is a warning:
+            // by now the patch itself has either succeeded or failed on its own merits.
+            if (succeeded || !options.KeepTemp)
+                TryDeleteDirectory(ProgramTmpPath);
         }
     }
 
-    private static OrderedDictionary<string, string> FindPresentChapters(string gamePath)
-    {
-        var output = new OrderedDictionary<string, string>();
-        if (File.Exists(Path.Join(gamePath, SourcePlatform.DataName)))
-            output.TryAdd("Menu", "");
-
-        foreach (var dir in Directory.GetDirectories(gamePath, "chapter?" + SourcePlatform.Suffix))
-        {
-            if (!File.Exists(Path.Join(dir, SourcePlatform.DataName)))
-                continue;
-            var dirName = dir.Split(Path.DirectorySeparatorChar)[^1].Replace(SourcePlatform.Suffix, "");
-            output.TryAdd(dirName.Replace("chapter", "Chapter"), dirName);
-        }
-
-        return output;
-    }
-    
-    private static Stream GetEmbeddedFileStream(string resourceName) =>
-        Assembly.GetExecutingAssembly().GetManifestResourceStream($"DeltaPatcherCLI.{resourceName}")
-        ?? throw new FileNotFoundException($"Resource '{resourceName}' not found.");
-
-    private static string ReadEmbeddedText(string resourceName)
-    {
-        using var reader = new StreamReader(GetEmbeddedFileStream(resourceName));
-        return reader.ReadToEnd();
-    }
-    
-    /*private static void ExtractEmbeddedZip(string resourceName, string destinationDirectory)
-     {
-        using var stream = GetEmbeddedFileStream(resourceName);
-        using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
-        archive.ExtractToDirectory(destinationDirectory);
-    }*/
-    
-    private static void RunCommand(string fileName, string arguments = "")
-    {
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = fileName,
-            Arguments = arguments,
-            RedirectStandardOutput = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-
-        using var process = Process.Start(startInfo);
-        process?.WaitForExit();
-    }
-
-    private static void MakeBackup(string path, string file)
-    {
-        var sourcePath = Path.Join(path, file);
-        FileCopyNoReadOnly(sourcePath, sourcePath + ".bak", true);
-    }
-
-    public static void WriteLine(string line = null, bool onlyToFile = false)
+    public static void WriteLine(string? line = null, bool onlyToFile = false)
     {
         if (!onlyToFile)
             Console.WriteLine(line);
+
         if (_writeOutputToFile)
-            OutputTextBuilder.AppendLine(line);
+        {
+            lock (OutputTextBuilder)
+                OutputTextBuilder.AppendLine(line);
+        }
     }
 
-    private static void RemoveReadOnlyAttr(string path, bool isDirectory = false)
+    // The failure log goes where --log says. Otherwise it goes into the game folder, and if that can't be
+    // written to (read-only, no permission) into the temp folder. Returns where it ended up, or null.
+    private static async Task<string?> WriteLogAsync(string logText, string? explicitPath, string gameFolder)
     {
-        if (!isDirectory)
+        List<string> candidates = [];
+
+        if (explicitPath is not null)
+            candidates.Add(explicitPath);
+        else if (!string.IsNullOrEmpty(gameFolder))
+            candidates.Add(Path.Combine(gameFolder, PatcherFiles.LogFileName));
+
+        candidates.Add(Path.Combine(Path.GetTempPath(), PatcherFiles.LogFileName));
+
+        foreach (var candidate in candidates)
         {
             try
             {
-                FileInfo fileInfo = new(path);
-                if (!fileInfo.Exists)
-                    return;
-
-                if (fileInfo.IsReadOnly)
-                    fileInfo.IsReadOnly = false;
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(candidate))!);
+                await File.WriteAllTextAsync(candidate, logText, Encoding.UTF8);
+                return candidate;
             }
-            catch
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
             {
-                WriteLine($"{LocalizedText.ReadonlyWarningFile} \"{Path.GetFileName(path)}\".");
+                WriteLine($"{LocalizedText.ErrorLog2} \"{candidate}\".");
+            }
+        }
+
+        return null;
+    }
+
+    // Cleanup is best effort: nothing in here may turn a finished patch into a failed one.
+    private static void TryDeleteDirectory(string path, bool silent = false)
+    {
+        try
+        {
+            FileUtil.DeleteDirectory(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (!silent)
+                WriteLine($"{LocalizedText.CleanupWarning} \"{path}\": {ex.Message}");
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // nothing more can be done about it
+        }
+    }
+
+    // Free space of the volume the path is (or would be) on; null when the platform can't tell.
+    private static long? GetAvailableSpace(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            while (!Directory.Exists(full))
+            {
+                var parent = Path.GetDirectoryName(full);
+                if (parent is null)
+                    return null;
+                full = parent;
             }
 
-            return;
+            return new DriveInfo(OperatingSystem.IsWindows() ? Path.GetPathRoot(full)! : full).AvailableFreeSpace;
         }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;    // network shares and the like: better no check than a wrong one
+        }
+    }
+
+    private static void EnsureFreeSpace(string path, long requiredBytes)
+    {
+        const long mb = 1024 * 1024;
+        var needed = requiredBytes + requiredBytes / 10 + 64 * mb;      // some room for the unexpected
+
+        if (GetAvailableSpace(path) is { } available && available < needed)
+            throw new IOException(string.Format(LocalizedText.NotEnoughSpace, path, needed / mb, available / mb));
+    }
+
+    // On Windows a running game (or Steam) keeps its data file open, and the swap at the end would fail.
+    // Finding out now costs a moment; finding out after the patch has run costs minutes.
+    private static void EnsureNotLocked(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;     // sharing violations are a Windows thing, advisory locks elsewhere only produce false alarms
+
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+                return;
+            }
+            catch (IOException) when (attempt < 3)
+            {
+                Thread.Sleep(500);      // a virus scanner may be looking at it right now
+            }
+            catch (IOException ex)
+            {
+                throw new IOException($"{LocalizedText.FileInUse} {path}", ex);
+            }
+        }
+    }
+
+    private static void PreflightFiles(List<PendingFile> files, string gamePath)
+    {
+        long total = 0;
+
+        foreach (var file in files)
+        {
+            EnsureNotLocked(file.Target);
+            total += new FileInfo(file.Target).Length;
+        }
+
+        EnsureFreeSpace(gamePath, total);   // the staged copies exist next to the originals until the swap
+    }
+
+    // The file swap itself is GameFiles.Commit; this words what it has to say.
+    private static void CommitFiles(List<PendingFile> files, bool makeBackups)
+    {
+        WriteLine(LocalizedText.Committing);
+        _committing = true;
 
         try
         {
-            DirectoryInfo dirInfo = new(path);
-            if (!dirInfo.Exists)
-                return;
-
-            if (dirInfo.Attributes.HasFlag(FileAttributes.ReadOnly))
-                dirInfo.Attributes &= ~FileAttributes.ReadOnly;
-
-            foreach (var file in dirInfo.GetFiles("*", SearchOption.AllDirectories))
-            {
-                if (file.IsReadOnly)
-                    file.IsReadOnly = false;
-            }
+            GameFiles.Commit(files, makeBackups, ReportProblem);
         }
-        catch
+        finally
         {
-            WriteLine($"{LocalizedText.ReadonlyWarningDir} \"{Path.GetDirectoryName(path)}\".");
+            _committing = false;
         }
     }
-    public static void FileCopyNoReadOnly(string sourceFileName, string destFileName, bool overwrite = false)
-    {
-        RemoveReadOnlyAttr(destFileName);
-        File.Copy(sourceFileName, destFileName, overwrite);
-    }
-    public static FileStream FileCreateNoReadOnly(string filePath)
-    {
-        RemoveReadOnlyAttr(filePath);
-        return File.Create(filePath);
-    }
-    public static void DeleteDirectoryNoReadOnly(string dirPath, bool recursive = false)
-    {
-        if (!Directory.Exists(dirPath))
-            return;
-        RemoveReadOnlyAttr(dirPath, isDirectory: true);
-        Directory.Delete(dirPath, recursive);
-    }
 
-    public static void CopyDirectory(string sourceDir, string destDir, string[] excludedPaths = null) {
-        excludedPaths ??= [];
-        Directory.CreateDirectory(destDir);
-
-        foreach (var file in Directory.GetFiles(sourceDir))
+    private static void ReportProblem(GameFileProblem problem, string path, Exception? ex)
+    {
+        WriteLine(problem switch
         {
-            if (excludedPaths.Contains(file))
-                continue;
-            
-            var destFile = Path.Combine(destDir, Path.GetFileName(file));
-            File.Copy(file, destFile, overwrite: true);
-        }
-
-        foreach (var dir in Directory.GetDirectories(sourceDir))
-        {
-            if (excludedPaths.Contains(dir))
-                continue;
-            
-            var destSubDir = Path.Combine(destDir, Path.GetFileName(dir));
-            CopyDirectory(dir, destSubDir, excludedPaths);
-        }
+            GameFileProblem.ReadOnly => $"{LocalizedText.ReadonlyWarningFile} \"{Path.GetFileName(path)}\".",
+            GameFileProblem.CommitFailed => LocalizedText.CommitFailed,
+            GameFileProblem.RollbackFailed => $"{LocalizedText.RollbackFailed} \"{path}\": {ex?.Message}",
+            GameFileProblem.BackupFailed => $"{LocalizedText.BackupWarning} \"{path}\": {ex?.Message}",
+            _ => problem.ToString()
+        });
     }
 
     private static bool ValidatePaths(string gamePath, string scriptsPath)
@@ -642,7 +467,7 @@ internal class Program
                 return false;
             }
 
-            if (!File.Exists(Path.Combine(gamePath, "DELTARUNE.exe")) && SourcePlatform.DataName == "data.win")
+            if (!File.Exists(Path.Combine(gamePath, GameLayout.ExecutableName)) && SourcePlatform == GamePlatform.Windows)
             {
                 WriteLine(LocalizedText.ValidatePath6);
                 return false;
@@ -655,198 +480,6 @@ internal class Program
         {
             WriteLine($"{LocalizedText.ValidatePath8} {ex.Message}");
             return false;
-        }
-    }
-
-    private static async Task ApplyChapterPatch(string gamePath, string scriptsPath, string chapter, string dataWin)
-    {
-        var dataWinPath = Path.Combine(gamePath, dataWin);
-        UndertaleData data = null;
-
-        try
-        {
-            var scriptList = File.Exists(Path.Combine(scriptsPath, chapter, "scripts.json"))
-                            ? JsonSerializer.Deserialize<List<string>>(await File.ReadAllTextAsync(Path.Combine(scriptsPath, chapter, "scripts.json")))
-                            : [Path.Join(chapter, "Fix")];   // fallback
-
-            WriteLine();
-            WriteLine($"===== {LocalizedText.ApplyPatch1} {chapter.ToUpper()} =====");
-            WriteLine($"{LocalizedText.ApplyPatch2} {dataWinPath}");
-
-            if (_addBorders && File.Exists(Path.Combine(scriptsPath, chapter, "borders.csx")))
-                scriptList.Insert(0, Path.Combine(chapter, "borders"));
-
-            if (!File.Exists(dataWinPath))
-                throw new FileNotFoundException($"{LocalizedText.ApplyPatch4} {dataWinPath}");
-            
-            WriteLine(LocalizedText.ApplyPatch6);
-            await using (var fileStream = File.OpenRead(dataWinPath))
-            {
-                data = UndertaleIO.Read(fileStream);
-            }
-            WriteLine(LocalizedText.ApplyPatch7);
-            
-            var moreChangesName = "MoreCodeChanges.txt";
-            while (File.Exists(Path.Join(scriptsPath, chapter, moreChangesName)))
-            {
-                // append MoreCodeChanges.txt to CodeChanges if exists
-                var codePath = Path.Join(scriptsPath, chapter, "CodeChanges.txt");
-                var moreChanges = await File.ReadAllTextAsync(Path.Join(scriptsPath, chapter, moreChangesName));
-                var codeChanges = "";
-                if (File.Exists(codePath))
-                    codeChanges += await File.ReadAllTextAsync(codePath) + "\n\n";
-                await File.WriteAllTextAsync(codePath, codeChanges + moreChanges);
-                moreChangesName = "More" + moreChangesName;
-            }
-
-            foreach (var scriptName in scriptList)
-            {
-                var scriptPath = Path.Join(scriptsPath, scriptName + ".csx");
-                WriteLine($"{LocalizedText.ApplyPatch3} {scriptPath}");
-
-                if (!File.Exists(scriptPath))
-                    throw new FileNotFoundException($"{LocalizedText.ApplyPatch5} {scriptPath}");
-                
-                var script = await File.ReadAllTextAsync(scriptPath);
-                ScriptGlobals scriptGlobals = new()
-                {
-                    Data = data,
-                    FilePath = dataWinPath,
-                    ScriptPath = scriptPath,
-                    ExePath = Path.Join(ProgramTmpPath, chapter, scriptName),
-                    PreChosenDirectory = Path.Join(scriptsPath, chapter, scriptName + "_import")
-                };
-
-                object prop = scriptGlobals.Data;
-                prop = scriptGlobals.FilePath;
-                prop = scriptGlobals.ScriptPath;
-                prop = scriptGlobals.ExePath;
-                prop = scriptGlobals.PreChosenDirectory;
-                prop = scriptGlobals.Project;
-                scriptGlobals.ScriptMessage(null, true);
-                scriptGlobals.ScriptWarning(null, true);
-                scriptGlobals.ScriptError(null, true);
-                scriptGlobals.MainThreadAction(() => { });
-                scriptGlobals.SetProgressBar(null, null, -1, -1);
-                scriptGlobals.UpdateProgressValue(-1);
-                scriptGlobals.IncrementProgress();
-                scriptGlobals.GetProgress();
-                scriptGlobals.ShowMessage(null, true);
-                scriptGlobals.ShowWarning(null, true);
-                scriptGlobals.EnsureDataLoaded();
-                scriptGlobals.ScriptQuestion(null);
-                scriptGlobals.PromptChooseDirectory();
-                new ScriptGlobals.ScriptException("abc");
-
-                SourceFileResolver srcResolver = new(searchPaths: ImmutableArray<string>.Empty,
-                                                     baseDirectory: Path.GetDirectoryName(Path.GetFullPath(scriptPath)));
-                await CSharpScript.RunAsync(script, _scriptOptions.WithSourceResolver(srcResolver), globals: scriptGlobals);
-
-                scriptGlobals.Data = null;
-            }
-            
-            WriteLine(LocalizedText.ApplyPatch8);
-            await using (var fileStream = FileCreateNoReadOnly(dataWinPath))
-            {
-                UndertaleIO.Write(fileStream, data);
-            }
-
-            WriteLine($"- {chapter} {LocalizedText.ApplyPatch9}");
-        }
-        catch (Exception ex)
-        {
-            WriteLine($"{LocalizedText.ApplyPatchError1} {chapter}:");
-            WriteLine(ex.Message);
-
-            if (ex.InnerException != null)
-            {
-                WriteLine(LocalizedText.InnerException1);
-                WriteLine(ex.InnerException.Message);
-            }
-
-            throw;
-        }
-        finally
-        {
-            data?.Dispose();
-            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-        }
-    }
-}
-
-public class ScriptGlobals
-{
-    public class ScriptException : UndertaleModLib.Scripting.ScriptException
-    {
-        public ScriptException() : base() { }
-        public ScriptException(string msg) : base(msg) { }
-    }
-
-    public UndertaleData Data { get; set; }
-    public string FilePath { get; set; }
-    public string ScriptPath { get; set; }
-    public string ExePath { get; set; }                     // set what path the script should treat as the "ExePath"
-
-    public Action<Action> MainThreadAction => static (f) => f();
-
-    public void EnsureDataLoaded()
-    {
-        if (Data is null) throw new ScriptException("No data file is currently loaded!");
-    }
-    
-    public ProjectContext Project => null;
-
-    public bool ScriptQuestion(string message) => true;     // always answer yes to proceed with the script
-
-    public string PreChosenDirectory { get; set; }          // pre-set a directory in case the script asks for one
-    public string PromptChooseDirectory() => string.IsNullOrWhiteSpace(PreChosenDirectory) ? null : PreChosenDirectory;
-
-    public void ScriptMessage(string message, bool dummy = false)
-    {
-        if (!dummy)
-            Program.WriteLine(message);
-    }
-    public void ScriptWarning(string message, bool dummy = false)
-    {
-        if (!dummy)
-            Program.WriteLine($"[{LocalizedText.Warning1}] {message}");
-    }
-    public void ScriptError(string message, bool dummy = false)
-    {
-        if (!dummy)
-        {
-            var text = $"[{LocalizedText.Error1}] {message}";
-            Program.WriteLine(text, onlyToFile: true);
-
-            Console.Error.WriteLine(text);
-        }
-    }
-
-    public void SetProgressBar(string message, string status, double currentValue, double maxValue) { }
-    public void UpdateProgressValue(double currentValue) { }
-    public void IncrementProgress() { }
-    public int GetProgress() => -1;
-
-    public void ShowMessage(string message, bool dummy = false)
-    {
-        if (!dummy)
-        {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                Win32API.ShowMessage(message);
-            else
-                Program.WriteLine($"{LocalizedText.ScriptMessage1} {message}");
-        }
-    }
-    public void ShowWarning(string message, bool dummy = false)
-    {
-        if (!dummy)
-        {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                Win32API.ShowWarning(message);
-            else
-                Program.WriteLine($"{LocalizedText.ScriptWarning1} {message}");
         }
     }
 }

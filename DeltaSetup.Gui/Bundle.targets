@@ -1,0 +1,38 @@
+<Project>
+  <!-- Embeds the assets enabled in DeltaSetup.Gui.csproj as "DeltaSetup.Bundled.<file name>". -->
+  <PropertyGroup>
+    <!-- The formats ArchiveFormats can read -->
+    <_ArchiveRegex>(?i)\.(7z|zip|zipx|rar|tar|tb2|tbz|tbz2|tz2|taz|tgz|txz|tz|tzst|tzstd|tar\.(bz2|gz|lz|xz|z|zst|zstd))$</_ArchiveRegex>
+  </PropertyGroup>
+
+  <Target Name="AddBundledAssets" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <_Candidate Include="$(BundleDir)/lang.*" Asset="lang" Condition="'$(EmbedLang)' == 'true'" />
+      <_Candidate Include="$(BundleDir)/scripts.*" Asset="scripts" Condition="'$(EmbedScripts)' == 'true'" />
+      <_Candidate Include="$(BundleDir)/borders.*" Asset="borders" Condition="'$(EmbedBorders)' == 'true'" />
+      <_Candidate Include="$(BundleDir)/override_*.*" Asset="override"
+                  Condition="'$(EmbedOverrides)' == 'true'" />
+      <_BundledAsset Include="@(_Candidate)"
+                     Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Filename)%(Extension)', '$(_ArchiveRegex)'))" />
+    </ItemGroup>
+
+    <PropertyGroup>
+      <_Found>;@(_BundledAsset->'%(Asset)');</_Found>
+    </PropertyGroup>
+
+    <Error Condition="'$(EmbedLang)' == 'true' And !$(_Found.Contains(';lang;'))"
+           Text="EmbedLang is true, but there is no lang archive in '$(BundleDir)'." />
+    <Error Condition="'$(EmbedScripts)' == 'true' And !$(_Found.Contains(';scripts;'))"
+           Text="EmbedScripts is true, but there is no scripts archive in '$(BundleDir)'." />
+    <Error Condition="'$(EmbedBorders)' == 'true' And !$(_Found.Contains(';borders;'))"
+           Text="EmbedBorders is true, but there is no borders archive in '$(BundleDir)'." />
+    <Error Condition="'$(EmbedOverrides)' == 'true' And !$(_Found.Contains(';override;'))"
+           Text="EmbedOverrides is true, but there is no override_&lt;platform&gt; archive in '$(BundleDir)'." />
+
+    <ItemGroup>
+      <!-- WithCulture=false: keeps names like "lang.tar.gz" from being read as a translation. -->
+      <EmbeddedResource Include="@(_BundledAsset)" LogicalName="DeltaSetup.Bundled.%(Filename)%(Extension)"
+                        WithCulture="false" />
+    </ItemGroup>
+  </Target>
+</Project>

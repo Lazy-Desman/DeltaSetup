@@ -1,0 +1,23 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="DeltaSetup.Gui.Dialogs.AboutDialog"
+        Width="400" SizeToContent="Height"
+        CanResize="False" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ClassicWindowBackground}">
+    <StackPanel Margin="16" Spacing="8">
+        <SelectableTextBlock x:Name="NameText" FontWeight="Bold" TextWrapping="Wrap" />
+        <SelectableTextBlock x:Name="CopyrightText" TextWrapping="Wrap" />
+        <SelectableTextBlock x:Name="CompanyText" TextWrapping="Wrap" />
+        <TextBlock x:Name="LicenseText" TextWrapping="Wrap" />
+        <TextBlock x:Name="DisclaimerText" TextWrapping="Wrap" />
+        <HyperlinkButton x:Name="SourceLink" Padding="0" />
+
+        <WrapPanel Margin="0,8,0,0">
+            <Button x:Name="LicenseButton" Margin="0,0,8,0" Click="OnLicense" />
+            <Button x:Name="NoticesButton" Margin="0,0,8,0" Click="OnNotices" />
+        </WrapPanel>
+        <Button x:Name="OkButton" Classes="default" IsDefault="True" IsCancel="True" MinWidth="80"
+                HorizontalAlignment="Right" HorizontalContentAlignment="Center" Click="OnOk" />
+    </StackPanel>
+</Window>

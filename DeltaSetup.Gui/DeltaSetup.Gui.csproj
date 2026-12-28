@@ -1,0 +1,87 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <!-- Change here to your lang code -->
+    <NeutralLanguage>en</NeutralLanguage>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Version>2.0.0</Version>
+    <FileVersion>0.6.6.6</FileVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>DeltaSetup</Product>
+    <AssemblyTitle>DeltaSetup</AssemblyTitle>
+    <Company>LazyDesman</Company>
+    <!-- Where the source is, shown in the About window. Forks should point to their own. -->
+    <RepositoryUrl>https://github.com/Lazy-Desman/DeltaSetup</RepositoryUrl>
+    <Copyright>Copyright © 2027 LazyDesman (and contributors)</Copyright>
+  </PropertyGroup>
+
+  <!-- Assets to compile into the installer. Set one to true and put the archive (lang.7z,
+       scripts.zip, ...) into BundleDir. The build fails if an enabled asset isn't there. -->
+  <PropertyGroup>
+    <EmbedLang>false</EmbedLang>
+    <EmbedScripts>false</EmbedScripts>
+    <EmbedBorders>false</EmbedBorders>
+    <!-- override_windows.7z, or override_mac_0.7z, override_mac_1.7z, ... (the game's platform) -->
+    <EmbedOverrides>false</EmbedOverrides>
+    <BundleDir>$(MSBuildThisFileDirectory)../bundle</BundleDir>
+  </PropertyGroup>
+  <Import Project="Bundle.targets" />
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="12.2.2" />
+    <PackageReference Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3">
+      <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
+      <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DeltaSetup.Core\DeltaSetup.Core.csproj" />
+    <ProjectReference Include="..\DeltaSetup.Shared\DeltaSetup.Shared.csproj" />
+  </ItemGroup>
+
+  <!-- A wrong path would otherwise build an installer without a patcher, and say nothing. -->
+  <Target Name="CheckPatcherPackage" BeforeTargets="PrepareForBuild"
+          Condition="'$(PatcherPackage)' != '' And !Exists('$(PatcherPackage)')">
+    <Error Text="PatcherPackage is set to '$(PatcherPackage)', but there is no such file." />
+  </Target>
+
+  <!-- Set by tools/build-gui.sh: the Brotli-compressed patcher for the target platform. -->
+  <ItemGroup Condition="'$(PatcherPackage)' != '' And Exists('$(PatcherPackage)')">
+    <EmbeddedResource Include="$(PatcherPackage)" LogicalName="DeltaSetup.Patcher" />
+  </ItemGroup>
+  <!-- The texts shown by the About window -->
+  <ItemGroup>
+    <EmbeddedResource Include="../LICENSE.txt" LogicalName="DeltaSetup.License" WithCulture="false" />
+    <EmbeddedResource Include="../THIRD-PARTY-NOTICES.txt" LogicalName="DeltaSetup.Notices" WithCulture="false" />
+  </ItemGroup>
+
+  <!-- Records the source address. -->
+  <Target Name="AddSourceMetadata" BeforeTargets="GetAssemblyAttributes"
+          DependsOnTargets="InitializeSourceControlInformation">
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>SourceUrl</_Parameter1>
+        <_Parameter2>$(RepositoryUrl)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+</Project>
