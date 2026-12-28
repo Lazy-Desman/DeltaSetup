@@ -46,6 +46,8 @@ Do this for every platform you want to make an installer for (recommended platfo
 - on Linux or macOS, run `tools/build-gui.sh <platform here>` and then `tools/package.sh <platform here>`.
 - for the macOS builds, with `tools/build-gui.sh` you need to have [rcodesign](https://github.com/indygreg/apple-platform-rs/releases/latest) in your PATH, with `tools/package.sh` it will be downloaded automatically into the `artifacts` folder
 - the finished distributable files will be in `artifacts/dist`.
+
+To run the installer on macOS, first try to start it, then click "Done" on the pop-up window. Then go into Settings → Privacy & Security, and in the bottom under "Security" click "Open Anyway" for DeltaSetup, then "Open Anyway" again in the pop-up.
 # Offline installation
 
 (The `.7z` extension is an example, use your actual archive extension.)
